@@ -1,0 +1,14 @@
+TARGET SCAN 50 — prototype personnel v0.2
+
+Fichiers :
+- index.html : application
+- manifest.json : paramètres d'installation PWA
+- service-worker.js : cache hors connexion
+- icon.svg : icône
+
+Important :
+1. La caméra iPhone exige une origine sécurisée HTTPS (ou localhost). Le serveur Live Server classique en HTTP sur le réseau local ne suffit généralement pas.
+2. Pour tester la PWA sur iPhone, héberger ces fichiers sur un hébergement HTTPS statique (par exemple GitHub Pages ou un hébergeur équivalent), puis ouvrir l'adresse dans Safari et choisir Partager > Sur l'écran d'accueil.
+3. Ouvrir une première fois l'application en ligne pour installer et mettre en cache les fichiers. Ensuite, le shell de l'application peut s'ouvrir hors connexion.
+4. Les scores de cette version sont saisis manuellement à titre de test. Aucune détection automatique réelle ni mesure officielle C50 n'est encore implémentée.
+5. Les données de séance sont stockées localement dans le navigateur/appareil. Exporter régulièrement le JSON pour conserver une copie.
