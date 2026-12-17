@@ -220,7 +220,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.7 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.8 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -229,37 +229,98 @@
   function loadSessions(){ try{return JSON.parse(localStorage.getItem('ts50_sessions')||'[]')}catch(e){return []} }
   function persist(){ localStorage.setItem('ts50_sessions',JSON.stringify(sessions)); renderHistory(); }
   const speechQueue=[];
-  let speechBusy=false;
+  let speechBusy=false, speechWatchdog=null, speechRunId=0, activeUtterance=null;
+  function clearSpeechWatchdog(){
+    if(speechWatchdog){clearTimeout(speechWatchdog);speechWatchdog=null;}
+  }
   function pumpSpeechQueue(){
     if(speechBusy || !speechQueue.length) return;
-    if(!$('voiceEnabled').checked){speechQueue.length=0; if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées.'; return;}
+    if(!$('voiceEnabled').checked){
+      speechQueue.length=0;
+      if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées.';
+      return;
+    }
     if(!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)){
-      speechQueue.length=0; if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.'; return;
+      speechQueue.length=0;
+      if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.';
+      return;
     }
     const message=speechQueue.shift();
+    const runId=++speechRunId;
+    let started=false;
     try{
       speechBusy=true;
       const u=new SpeechSynthesisUtterance(message);
+      activeUtterance=u;
       u.lang='fr-FR'; u.rate=0.95; u.volume=1;
-      u.onstart=()=>{if($('voiceState'))$('voiceState').textContent='Annonce vocale en cours : '+message};
-      u.onend=()=>{speechBusy=false; if($('voiceState'))$('voiceState').textContent=speechQueue.length?'Annonce suivante en attente.':'Voix prête.'; setTimeout(pumpSpeechQueue,120)};
-      u.onerror=()=>{speechBusy=false; if($('voiceState'))$('voiceState').textContent='Erreur de lecture vocale. Appuie sur « Tester la voix » puis réessaie.'; setTimeout(pumpSpeechQueue,300)};
+      u.onstart=()=>{
+        if(runId!==speechRunId)return;
+        started=true;
+        clearSpeechWatchdog();
+        if($('voiceState'))$('voiceState').textContent='Annonce vocale en cours : '+message;
+        // Une annonce anormalement longue ne doit pas bloquer toute la file.
+        speechWatchdog=setTimeout(()=>{
+          if(runId!==speechRunId)return;
+          window.speechSynthesis.cancel();
+          speechBusy=false; activeUtterance=null; clearSpeechWatchdog();
+          if($('voiceState'))$('voiceState').textContent='Annonce interrompue (délai dépassé). Reprise de la file…';
+          setTimeout(pumpSpeechQueue,250);
+        },20000);
+      };
+      u.onend=()=>{
+        if(runId!==speechRunId)return;
+        clearSpeechWatchdog(); speechBusy=false; activeUtterance=null;
+        if($('voiceState'))$('voiceState').textContent=speechQueue.length?'Annonce suivante en attente.':'Voix prête.';
+        setTimeout(pumpSpeechQueue,150);
+      };
+      u.onerror=(event)=>{
+        if(runId!==speechRunId)return;
+        clearSpeechWatchdog(); speechBusy=false; activeUtterance=null;
+        if($('voiceState'))$('voiceState').textContent='Erreur vocale ('+(event.error||'inconnue')+'). La file reprend.';
+        setTimeout(pumpSpeechQueue,350);
+      };
       window.speechSynthesis.resume();
       window.speechSynthesis.speak(u);
       if($('voiceState'))$('voiceState').textContent='Annonce envoyée à la synthèse vocale.';
+      // Sur iPhone, certains moteurs ne déclenchent ni onstart ni onerror :
+      // ce délai libère alors la file au lieu de la laisser bloquée indéfiniment.
+      speechWatchdog=setTimeout(()=>{
+        if(runId!==speechRunId || started)return;
+        window.speechSynthesis.cancel();
+        speechBusy=false; activeUtterance=null; clearSpeechWatchdog();
+        if($('voiceState'))$('voiceState').textContent='La lecture vocale est bloquée par le navigateur. Appuie sur « Tester la voix » pour relancer la voix.';
+        // Ne pas relancer en boucle une annonce que le navigateur refuse.
+      },7000);
     }catch(e){
-      speechBusy=false;
+      clearSpeechWatchdog(); speechBusy=false; activeUtterance=null;
       if($('voiceState'))$('voiceState').textContent='Impossible de lancer la voix : '+e.message;
-      setTimeout(pumpSpeechQueue,300);
+      setTimeout(pumpSpeechQueue,350);
     }
   }
   function say(text){
-    if(!$('voiceEnabled').checked){if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées : coche la case.';return false;}
-    if(!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)){if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.';return false;}
+    if(!$('voiceEnabled').checked){
+      if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées : coche la case.';
+      return false;
+    }
+    if(!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)){
+      if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.';
+      return false;
+    }
     speechQueue.push(text);
-    if($('voiceState'))$('voiceState').textContent='Annonce vocale mise en attente.';
+    if($('voiceState'))$('voiceState').textContent=speechBusy?'Annonce vocale mise en attente.':'Préparation de l’annonce vocale…';
     pumpSpeechQueue();
     return true;
+  }
+  function resetSpeechForUserTest(){
+    speechRunId++;
+    clearSpeechWatchdog();
+    speechQueue.length=0;
+    speechBusy=false;
+    activeUtterance=null;
+    if('speechSynthesis' in window){
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+    }
   }
   function impactBeep(){
     try {
@@ -645,7 +706,12 @@
   $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';detectedImpacts=[];targetCenter=null;estimatedScores=[];$('centerState').textContent='Centre non défini.';$('scoreList').textContent='Aucun score estimé.';$('scoreImpacts').disabled=true;$('speakScores').disabled=true;$('addDetectedScores').disabled=true;updateAnalyzeButton()});
 
   $('voiceTest').addEventListener('click',()=>{
-    if('speechSynthesis' in window) window.speechSynthesis.resume();
+    // Le bouton est un geste utilisateur : il réinitialise d'abord toute annonce
+    // éventuellement coincée, puis lance immédiatement le test.
+    resetSpeechForUserTest();
+    if(!$('voiceEnabled').checked){
+      $('voiceEnabled').checked=true;
+    }
     say('Test vocal réussi. Target Scan 50 est prêt à annoncer les nouveaux impacts.');
   });
   $('voiceEnabled').addEventListener('change',()=>{
