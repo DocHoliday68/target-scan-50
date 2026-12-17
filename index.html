@@ -58,6 +58,9 @@
     .filebox input{padding:8px;font-size:13px}
     .result{font-size:15px;line-height:1.5;color:#eaf4f8}
     .result strong{color:var(--mint)}
+    .calibration{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .score-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+    .score-row input{max-width:90px;padding:7px}
     @media(min-width:650px){.analysis-grid{grid-template-columns:1fr 1fr}}
 
     @media(min-width:600px){.stats{grid-template-columns:repeat(4,1fr)}}
@@ -107,7 +110,19 @@
         <div><p class="hint">Résultat : zones candidates entourées</p><canvas id="resultCanvas"></canvas></div>
       </div>
       <p id="analysisResult" class="result" aria-live="polite">En attente des deux photographies.</p>
-      <p class="notice">Important : outil expérimental, non homologué. Les anneaux, inscriptions, reflets, flou et décalages peuvent produire des faux positifs ou masquer un impact. Aucun score n'est calculé automatiquement.</p>
+      <div class="card" style="background:var(--panel2);margin-top:12px">
+        <h2>Calibration du score (estimation)</h2>
+        <p class="hint">Après analyse, touche le centre du visuel sur l'image « Résultat ». Indique ensuite le rayon en pixels du cercle du 10 et l'écart en pixels entre deux anneaux. Ces valeurs doivent être calibrées sur ta photo réelle.</p>
+        <p class="hint" id="centerState">Centre non défini : touche le centre de la cible sur l'image de résultat.</p>
+        <div class="calibration">
+          <div><label for="tenRadius">Rayon du 10 (pixels)</label><input id="tenRadius" type="number" min="1" step="0.5" value="12"></div>
+          <div><label for="ringStep">Écart par anneau (pixels)</label><input id="ringStep" type="number" min="1" step="0.5" value="10"></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button id="scoreImpacts" class="secondary" disabled>Estimer les scores</button><button id="speakScores" class="secondary" disabled>Énoncer les scores</button><button id="addDetectedScores" disabled>Ajouter à la séance</button></div>
+        <div id="scoreList" class="result" style="margin-top:10px">Aucun score estimé.</div>
+        <p class="notice">Les scores sont indicatifs : la règle de cordon, le diamètre réel du projectile, la géométrie exacte de la C50 et la calibration optique ne sont pas encore pris en compte. Ne les utilise pas comme résultats officiels.</p>
+      </div>
+      <p class="notice">Détection expérimentale : vérifie les cercles avant toute estimation. Les faux positifs restent possibles.</p>
     </div>
 
     <div class="card">
@@ -165,7 +180,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.4 · Analyse photo améliorée</footer>
+<footer>Prototype personnel · Version 0.5 · Estimation de score expérimentale</footer>
 
 <script>
 (() => {
@@ -215,7 +230,7 @@
   $('stopCamera').addEventListener('click',stopCamera);
   $('newSession').addEventListener('click',()=>{
     if(current&&!confirm('Une séance est déjà en cours. L’abandonner et en démarrer une nouvelle ?'))return;
-    current={started:new Date().toISOString(),shots:[]};update();
+    current={started:new Date().toISOString(),shots:[]};$('addDetectedScores').disabled=!estimatedScores.length;update();
   });
   $('finishSession').addEventListener('click',()=>{
     if(!current)return;
@@ -232,7 +247,7 @@
 
   // Analyse expérimentale v0.4 : alignement par contours, correction de luminosité,
   // puis recherche de petites zones nouvellement assombries.
-  let referenceImage=null, afterImage=null;
+  let referenceImage=null, afterImage=null, detectedImpacts=[], targetCenter=null, estimatedScores=[];
   function loadPhoto(file){return new Promise((resolve,reject)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{URL.revokeObjectURL(u);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(u);reject(new Error('Image illisible'))};im.src=u})}
   function updateAnalyzeButton(){$('analyzePhotos').disabled=!(referenceImage&&afterImage)}
   $('referencePhoto').addEventListener('change',async e=>{try{referenceImage=e.target.files[0]?await loadPhoto(e.target.files[0]):null;updateAnalyzeButton()}catch(_){alert('Photo de référence illisible.')}});
@@ -324,11 +339,51 @@
     prev.width=out.width=w;prev.height=out.height=h;
     prev.getContext('2d').drawImage(b,0,0);out.width=w;out.height=h;out.getContext('2d').drawImage(b,0,0);
     const ctx=out.getContext('2d');ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=3;ctx.font='bold 19px system-ui';
+    detectedImpacts=merged; targetCenter=null; estimatedScores=[];
     merged.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
-    $('analysisResult').innerHTML='Zones candidates : <strong>'+merged.length+'</strong>. Décalage estimé : '+shift.dx+' px horizontal, '+shift.dy+' px vertical. Correction luminosité : ×'+tone.gain.toFixed(2)+' et '+tone.offset.toFixed(1)+'. Seuil : '+threshold+'. Vérifie chaque cercle : ce n’est pas encore un comptage certifié.';
+    $('centerState').textContent='Centre non défini : touche le centre de la cible sur l’image de résultat.';
+    $('scoreList').textContent='Aucun score estimé.';$('scoreImpacts').disabled=true;$('speakScores').disabled=true;$('addDetectedScores').disabled=true;
+    $('analysisResult').innerHTML='Zones candidates : <strong>'+merged.length+'</strong>. Décalage estimé : '+shift.dx+' px horizontal, '+shift.dy+' px vertical. Correction luminosité : ×'+tone.gain.toFixed(2)+' et '+tone.offset.toFixed(1)+'. Seuil : '+threshold+'. Vérifie chaque cercle.';
   }
+
+  // Calibration manuelle : l'utilisateur indique le centre de la cible sur l'image.
+  $('resultCanvas').addEventListener('click',e=>{
+    if(!detectedImpacts.length)return;
+    const c=$('resultCanvas'),r=c.getBoundingClientRect();
+    targetCenter={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};
+    $('centerState').textContent='Centre défini : x '+Math.round(targetCenter.x)+' px, y '+Math.round(targetCenter.y)+' px. Tu peux maintenant estimer les scores.';
+    $('scoreImpacts').disabled=false;
+    const ctx=c.getContext('2d');ctx.beginPath();ctx.arc(targetCenter.x,targetCenter.y,5,0,Math.PI*2);ctx.fillStyle='#50dfb0';ctx.fill();ctx.strokeStyle='#092219';ctx.lineWidth=2;ctx.stroke();
+  });
+  $('scoreImpacts').addEventListener('click',()=>{
+    if(!targetCenter||!detectedImpacts.length)return;
+    const r10=Number($('tenRadius').value),step=Number($('ringStep').value);
+    if(!(r10>0&&step>0)){alert('Indique un rayon du 10 et un écart d’anneau positifs.');return}
+    estimatedScores=detectedImpacts.map((m,i)=>{
+      const d=Math.hypot(m.x-targetCenter.x,m.y-targetCenter.y);
+      // Estimation simple par distance au centre, sans règle de cordon.
+      const score=Math.max(0,Math.min(10.9,10.9-Math.max(0,(d-r10)/step)));
+      return {index:i+1,score:Number(score.toFixed(1)),distance:d};
+    });
+    $('scoreList').innerHTML='';
+    estimatedScores.forEach(s=>{const row=document.createElement('div');row.className='score-row';const label=document.createElement('span');label.textContent='Impact '+s.index+' — '+s.score.toFixed(1).replace('.',',')+' pts';const dist=document.createElement('small');dist.textContent='distance centre : '+s.distance.toFixed(1)+' px';row.append(label,dist);$('scoreList').appendChild(row)});
+    const total=estimatedScores.reduce((a,b)=>a+b.score,0);const sum=document.createElement('p');sum.innerHTML='<strong>Total estimé : '+total.toFixed(1).replace('.',',')+' points</strong> · '+estimatedScores.length+' impacts';$('scoreList').appendChild(sum);
+    $('speakScores').disabled=false;$('addDetectedScores').disabled=!current;
+  });
+  $('speakScores').addEventListener('click',()=>{
+    if(!estimatedScores.length)return;
+    const total=estimatedScores.reduce((a,b)=>a+b.score,0);
+    say(estimatedScores.map(s=>'Impact numéro '+s.index+' : '+fmt(s.score)+' points').join('. ')+'. Total estimé : '+fmt(total)+' points.');
+  });
+  $('addDetectedScores').addEventListener('click',()=>{
+    if(!current){alert('Commence d’abord une séance.');return}
+    if(!estimatedScores.length)return;
+    if(!confirm('Ajouter '+estimatedScores.length+' scores estimés à la séance ? Ils resteront indicatifs.'))return;
+    estimatedScores.forEach(s=>current.shots.push({score:s.score,source:'estimation photo'}));update();
+    say('Scores estimés ajoutés. Total de séance : '+fmt(current.shots.reduce((a,b)=>a+b.score,0))+' points.');
+  });
   $('analyzePhotos').addEventListener('click',analyze);
-  $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';updateAnalyzeButton()});
+  $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';detectedImpacts=[];targetCenter=null;estimatedScores=[];$('centerState').textContent='Centre non défini.';$('scoreList').textContent='Aucun score estimé.';$('scoreImpacts').disabled=true;$('speakScores').disabled=true;$('addDetectedScores').disabled=true;updateAnalyzeButton()});
 
   $('voiceTest').addEventListener('click',()=>say('Bienvenue dans Target Scan 50. Le test vocal fonctionne.'));
   $('exportHistory').addEventListener('click',()=>{
