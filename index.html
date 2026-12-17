@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.6</title>
+  <title>TARGET SCAN 50 – V0.5.7</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.6</h1>
+  <h1>TARGET SCAN 50 – V0.5.7</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -220,7 +220,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.6 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.7 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -228,16 +228,38 @@
   let stream = null, current = null, sessions = loadSessions();
   function loadSessions(){ try{return JSON.parse(localStorage.getItem('ts50_sessions')||'[]')}catch(e){return []} }
   function persist(){ localStorage.setItem('ts50_sessions',JSON.stringify(sessions)); renderHistory(); }
+  const speechQueue=[];
+  let speechBusy=false;
+  function pumpSpeechQueue(){
+    if(speechBusy || !speechQueue.length) return;
+    if(!$('voiceEnabled').checked){speechQueue.length=0; if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées.'; return;}
+    if(!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)){
+      speechQueue.length=0; if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.'; return;
+    }
+    const message=speechQueue.shift();
+    try{
+      speechBusy=true;
+      const u=new SpeechSynthesisUtterance(message);
+      u.lang='fr-FR'; u.rate=0.95; u.volume=1;
+      u.onstart=()=>{if($('voiceState'))$('voiceState').textContent='Annonce vocale en cours : '+message};
+      u.onend=()=>{speechBusy=false; if($('voiceState'))$('voiceState').textContent=speechQueue.length?'Annonce suivante en attente.':'Voix prête.'; setTimeout(pumpSpeechQueue,120)};
+      u.onerror=()=>{speechBusy=false; if($('voiceState'))$('voiceState').textContent='Erreur de lecture vocale. Appuie sur « Tester la voix » puis réessaie.'; setTimeout(pumpSpeechQueue,300)};
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(u);
+      if($('voiceState'))$('voiceState').textContent='Annonce envoyée à la synthèse vocale.';
+    }catch(e){
+      speechBusy=false;
+      if($('voiceState'))$('voiceState').textContent='Impossible de lancer la voix : '+e.message;
+      setTimeout(pumpSpeechQueue,300);
+    }
+  }
   function say(text){
-    if (!$('voiceEnabled').checked) { if($('voiceState')) $('voiceState').textContent='Annonces vocales désactivées : coche la case.'; return false; }
-    if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) { if($('voiceState')) $('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.'; return false; }
-    try {
-      const u = new SpeechSynthesisUtterance(text); u.lang='fr-FR'; u.rate=0.95;
-      u.onstart=()=>{if($('voiceState'))$('voiceState').textContent='Annonce vocale en cours.'};
-      u.onend=()=>{if($('voiceState'))$('voiceState').textContent='Voix prête.'};
-      u.onerror=()=>{if($('voiceState'))$('voiceState').textContent='La voix a rencontré une erreur. Appuie sur « Tester la voix ». '};
-      speechSynthesis.speak(u); return true;
-    } catch(e) { if($('voiceState'))$('voiceState').textContent='Impossible de lancer la voix : '+e.message; return false; }
+    if(!$('voiceEnabled').checked){if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées : coche la case.';return false;}
+    if(!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)){if($('voiceState'))$('voiceState').textContent='Synthèse vocale indisponible dans ce navigateur.';return false;}
+    speechQueue.push(text);
+    if($('voiceState'))$('voiceState').textContent='Annonce vocale mise en attente.';
+    pumpSpeechQueue();
+    return true;
   }
   function impactBeep(){
     try {
@@ -419,7 +441,6 @@
         const duplicate=liveConfirmed.some(q=>Math.hypot(q.x-t.x,q.y-t.y)<22);
         if(duplicate){t.used=true;return}
         t.used=true;liveConfirmed.push({x:t.x,y:t.y});
-        impactBeep();
         if(liveCenter){
           const r10=Number($('liveTenRadius').value),step=Number($('liveRingStep').value);
           if(r10>0&&step>0){
@@ -437,6 +458,8 @@
           say('Nouvel impact détecté. Touche le centre du dix pour calibrer le score.');
           $('liveResult').textContent='🔔 NOUVEL IMPACT CONFIRMÉ. Touche le centre du dix pour calibrer le score.';
         }
+        // Bip après la demande vocale pour limiter les conflits audio sur iOS.
+        impactBeep();
       });
       drawLive(frame,liveTracks.filter(t=>t.missed<3));
       $('liveCount').textContent=String(liveConfirmed.length);
@@ -621,8 +644,20 @@
   $('analyzePhotos').addEventListener('click',analyze);
   $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';detectedImpacts=[];targetCenter=null;estimatedScores=[];$('centerState').textContent='Centre non défini.';$('scoreList').textContent='Aucun score estimé.';$('scoreImpacts').disabled=true;$('speakScores').disabled=true;$('addDetectedScores').disabled=true;updateAnalyzeButton()});
 
-  $('voiceTest').addEventListener('click',()=>say('Test vocal réussi. Target Scan 50 est prêt à annoncer les nouveaux impacts.'));
-  $('voiceEnabled').addEventListener('change',()=>{if($('voiceState'))$('voiceState').textContent=$('voiceEnabled').checked?'Annonces vocales activées.':'Annonces vocales désactivées.'});
+  $('voiceTest').addEventListener('click',()=>{
+    if('speechSynthesis' in window) window.speechSynthesis.resume();
+    say('Test vocal réussi. Target Scan 50 est prêt à annoncer les nouveaux impacts.');
+  });
+  $('voiceEnabled').addEventListener('change',()=>{
+    if($('voiceEnabled').checked){
+      if($('voiceState'))$('voiceState').textContent='Annonces vocales activées. Tu peux tester la voix.';
+    }else{
+      speechQueue.length=0;
+      if('speechSynthesis' in window) window.speechSynthesis.cancel();
+      speechBusy=false;
+      if($('voiceState'))$('voiceState').textContent='Annonces vocales désactivées.';
+    }
+  });
   $('exportHistory').addEventListener('click',()=>{
     const blob=new Blob([JSON.stringify(sessions,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='target-scan-50-seances.json';a.click();URL.revokeObjectURL(url);
