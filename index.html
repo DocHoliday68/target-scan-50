@@ -51,6 +51,15 @@
     .badge{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:4px 9px;color:var(--muted);font-size:12px}
     .notice{border-left:3px solid #e8b65c;padding:9px 11px;background:#302b20;border-radius:7px;color:#f5e4bd;font-size:13px;line-height:1.45}
     footer{text-align:center;color:#718391;font-size:12px;padding:12px}
+
+    .analysis-grid{display:grid;grid-template-columns:1fr;gap:10px}
+    .analysis-grid canvas{width:100%;height:auto;background:#080d12;border-radius:10px;border:1px solid var(--line)}
+    .filebox{background:var(--panel2);padding:10px;border-radius:10px;flex:1;min-width:220px}
+    .filebox input{padding:8px;font-size:13px}
+    .result{font-size:15px;line-height:1.5;color:#eaf4f8}
+    .result strong{color:var(--mint)}
+    @media(min-width:650px){.analysis-grid{grid-template-columns:1fr 1fr}}
+
     @media(min-width:600px){.stats{grid-template-columns:repeat(4,1fr)}}
   </style>
 </head>
@@ -77,6 +86,23 @@
         <button id="stopCamera" class="secondary" disabled>Arrêter</button>
       </div>
       <p class="hint">Sur iPhone, l'accès caméra nécessite Safari et une adresse sécurisée HTTPS (ou localhost). Autorise Safari à utiliser la caméra.</p>
+    </div>
+
+
+    <div class="card" id="photoAnalysis">
+      <h2>Analyse photo — comparaison de deux images</h2>
+      <p class="hint">Charge la photo de référence sans impact, puis la photo après tirs. L'analyse recherche les petites zones qui ont changé. Vérifie chaque cercle : cette fonction est expérimentale.</p>
+      <div class="row">
+        <div class="filebox"><label for="referencePhoto">1. Photo de référence (cible vierge)</label><input id="referencePhoto" type="file" accept="image/*"></div>
+        <div class="filebox"><label for="afterPhoto">2. Photo après tirs</label><input id="afterPhoto" type="file" accept="image/*"></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button id="analyzePhotos" disabled>Analyser les deux photos</button><button id="clearAnalysis" class="secondary">Effacer</button></div>
+      <div class="analysis-grid" style="margin-top:12px">
+        <div><p class="hint">Photo après tirs</p><canvas id="afterCanvas"></canvas></div>
+        <div><p class="hint">Résultat : zones candidates entourées</p><canvas id="resultCanvas"></canvas></div>
+      </div>
+      <p id="analysisResult" class="result" aria-live="polite">En attente des deux photographies.</p>
+      <p class="notice">Important : outil expérimental, non homologué. Les anneaux, inscriptions, reflets, flou et décalages peuvent produire des faux positifs ou masquer un impact. Aucun score n'est calculé automatiquement.</p>
     </div>
 
     <div class="card">
@@ -134,7 +160,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.2 · Les scores de test sont saisis manuellement</footer>
+<footer>Prototype personnel · Version 0.3 · Analyse photo expérimentale</footer>
 
 <script>
 (() => {
@@ -198,6 +224,44 @@
     current.shots.push({score:Number(score.toFixed(1))});$('manualScore').value='';update();
     const n=current.shots.length; say(`Coup numéro ${n} : ${fmt(score)} points. Total : ${fmt(current.shots.reduce((a,b)=>a+b.score,0))} points.`);
   });
+
+  // Comparaison expérimentale de deux photos avec recherche d'un petit décalage global.
+  let referenceImage=null, afterImage=null;
+  function loadPhoto(file){return new Promise((resolve,reject)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{URL.revokeObjectURL(u);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(u);reject(new Error('Image illisible'))};im.src=u})}
+  function updateAnalyzeButton(){$('analyzePhotos').disabled=!(referenceImage&&afterImage)}
+  $('referencePhoto').addEventListener('change',async e=>{try{referenceImage=e.target.files[0]?await loadPhoto(e.target.files[0]):null;updateAnalyzeButton()}catch(_){alert('Photo de référence illisible.')}});
+  $('afterPhoto').addEventListener('change',async e=>{try{afterImage=e.target.files[0]?await loadPhoto(e.target.files[0]):null;updateAnalyzeButton()}catch(_){alert('Photo après tirs illisible.')}});
+  function findShift(a,b,w,h){
+    const sw=160,sh=Math.max(1,Math.round(h*sw/w)),ca=document.createElement('canvas'),cb=document.createElement('canvas');ca.width=cb.width=sw;ca.height=cb.height=sh;
+    const ax=ca.getContext('2d',{willReadFrequently:true}),bx=cb.getContext('2d',{willReadFrequently:true});ax.drawImage(a,0,0,sw,sh);bx.drawImage(b,0,0,sw,sh);
+    const A=ax.getImageData(0,0,sw,sh).data,B=bx.getImageData(0,0,sw,sh).data;let best={dx:0,dy:0,s:Infinity};
+    for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){let sum=0,n=0;
+      for(let y=12;y<sh-12;y+=4)for(let x=12;x<sw-12;x+=4){let xx=x+dx,yy=y+dy;if(xx<0||xx>=sw||yy<0||yy>=sh)continue;let i=(y*sw+x)*4,j=(yy*sw+xx)*4;
+        sum+=Math.abs((A[i]+A[i+1]+A[i+2])-(B[j]+B[j+1]+B[j+2]));n++}
+      if(sum/Math.max(1,n)<best.s)best={dx,dy,s:sum/Math.max(1,n)}}
+    return {dx:Math.round(best.dx*w/sw),dy:Math.round(best.dy*h/sw)};
+  }
+  $('analyzePhotos').addEventListener('click',()=>{
+    if(!referenceImage||!afterImage)return;
+    const w=Math.min(850,afterImage.width),h=Math.round(afterImage.height*w/afterImage.width),a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=w;a.height=b.height=h;
+    const ac=a.getContext('2d',{willReadFrequently:true}),bc=b.getContext('2d',{willReadFrequently:true});ac.drawImage(referenceImage,0,0,w,h);bc.drawImage(afterImage,0,0,w,h);
+    const shift=findShift(a,b,w,h),A=ac.getImageData(0,0,w,h).data,B=bc.getImageData(0,0,w,h).data,mask=new Uint8Array(w*h),seen=new Uint8Array(w*h);
+    for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){let xx=x+shift.dx,yy=y+shift.dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;let i=(y*w+x)*4,j=(yy*w+xx)*4;
+      let d=Math.abs(B[j]-A[i])+Math.abs(B[j+1]-A[i+1])+Math.abs(B[j+2]-A[i+2]);
+      if(d>90&&Math.max(B[j],B[j+1],B[j+2])<165)mask[y*w+x]=1}
+    const found=[];
+    for(let k=0;k<w*h;k++){if(!mask[k]||seen[k])continue;let st=[k];seen[k]=1;let area=0,minX=w,minY=h,maxX=0,maxY=0;
+      while(st.length){let q=st.pop(),x=q%w,y=(q/w)|0;area++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){let z=yy*w+xx;if(mask[z]&&!seen[z]){seen[z]=1;st.push(z)}}}
+      let bw=maxX-minX+1,bh=maxY-minY+1;if(area>=7&&area<=650&&bw>=3&&bh>=3&&bw<48&&bh<48)found.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(7,Math.max(bw,bh)*.7),area})}
+    const merged=[];found.sort((x,y)=>y.area-x.area).forEach(c=>{let m=merged.find(v=>Math.hypot(v.x-c.x,v.y-c.y)<15);if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r)}});
+    const out=$('resultCanvas'),prev=$('afterCanvas');prev.width=out.width=w;prev.height=out.height=h;prev.getContext('2d').drawImage(b,0,0);out.width=w;out.height=h;out.getContext('2d').drawImage(b,0,0);
+    const ctx=out.getContext('2d');ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=3;ctx.font='bold 18px system-ui';
+    merged.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
+    $('analysisResult').innerHTML='Zones candidates : <strong>'+merged.length+'</strong>. Décalage estimé : '+shift.dx+' px horizontal, '+shift.dy+' px vertical. Vérifie les cercles un par un ; ce résultat n’est pas encore un comptage certifié.';
+  });
+  $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';updateAnalyzeButton()});
+
   $('voiceTest').addEventListener('click',()=>say('Bienvenue dans Target Scan 50. Le test vocal fonctionne.'));
   $('exportHistory').addEventListener('click',()=>{
     const blob=new Blob([JSON.stringify(sessions,null,2)],{type:'application/json'});
