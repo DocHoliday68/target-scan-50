@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.5</title>
+  <title>TARGET SCAN 50 – V0.5.6</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.5</h1>
+  <h1>TARGET SCAN 50 – V0.5.6</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -98,7 +98,7 @@
         <strong>Modèle actif : TARGET SCAN 50 — V3</strong><br>
         Feuille A4 · diamètre extérieur 180 mm · 9 anneaux concentriques · barème expérimental : 10 au centre, puis 9 à 2, 0 hors cible.
       </div>
-      <p class="hint">La cible V3 sert désormais de modèle de référence pour le calcul : le score est déterminé par la distance au centre et la largeur d’un anneau. Capture une référence vierge avec la longue-vue, sans déplacer le cadrage ensuite. Le centre et l’échelle en pixels doivent encore être calibrés sur l’image réelle.</p>
+      <p class="hint">Pour chaque série : vise une cible vierge et stable, capture la référence, puis démarre la surveillance. Ne touche plus à la longue-vue ni à la mise au point. La détection V0.5.6 compense les petits décalages de cadrage et propose un réglage de sensibilité. Le centre et l’échelle en pixels restent à calibrer.</p>
       <div class="row">
         <button id="captureLiveReference" disabled>1. Capturer la référence</button>
         <button id="startLiveDetection" disabled>2. Surveiller les changements</button>
@@ -107,9 +107,14 @@
       <div class="analysis-grid" style="margin-top:12px">
         <div><p class="hint">Image vidéo analysée</p><canvas id="liveCanvas"></canvas></div>
       </div>
+      <div style="margin-top:10px">
+        <label for="liveSensitivity">Sensibilité de la détection vidéo : <strong id="liveSensitivityValue">26</strong></label>
+        <input id="liveSensitivity" type="range" min="12" max="65" step="1" value="26">
+        <p class="hint">Commence à 26. Si aucun impact n'est détecté, descends vers 18–22. Si des fausses détections apparaissent, remonte vers 32–40.</p>
+      </div>
       <div class="stats" style="margin-top:10px">
         <div class="stat"><small>État</small><strong id="liveState" style="font-size:16px">En attente</strong></div>
-        <div class="stat"><small>Zones candidates</small><strong id="liveCount">0</strong></div>
+        <div class="stat"><small>Impacts confirmés</small><strong id="liveCount">0</strong></div>
       </div>
       <p id="liveResult" class="result" aria-live="polite">Active la caméra, stabilise la cible, puis capture une référence.</p>
       <div class="card" style="background:var(--panel2);margin-top:12px">
@@ -123,7 +128,7 @@
         <p class="hint">Barème discret appliqué : 10 dans la zone centrale, puis 9, 8, 7, 6, 5, 4, 3 et 2 dans les anneaux successifs ; 0 au-delà du dernier anneau. La voix annonce le score après confirmation temporelle. Vérifie visuellement chaque impact.</p>
       </div>
       <p class="hint">À propos des QR codes : les repères T50A à T50D de la feuille identifient visuellement ses quatre coins, mais cette version ne les décode pas encore automatiquement. Comme ils sont dans les coins de la feuille, ils peuvent aussi être hors champ lorsque la longue-vue zoome sur le centre.</p>
-      <p class="notice">Prototype expérimental : une zone doit persister sur plusieurs images avant d'être annoncée. Les mouvements, vibrations, changements de lumière ou de mise au point peuvent encore créer des faux positifs. Le score est une estimation géométrique dépendant de la calibration manuelle, pas un résultat officiel.</p>
+      <p class="notice">Procédure : caméra active → cible vierge immobile → « Capturer la référence » → « Surveiller les changements » → effectuer les tirs sans toucher au cadrage. La surveillance ne peut pas retrouver un impact déjà présent au moment de la capture. Les résultats restent expérimentaux et doivent être vérifiés visuellement.</p>
     </div>
 
     <div class="card" id="photoAnalysis">
@@ -215,7 +220,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.5 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.6 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -333,18 +338,50 @@
       liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
       const frame=liveCtxWork.getImageData(0,0,w,h),cur=frame.data,n=w*h;
       const rg=new Uint8Array(n),cg=new Uint8Array(n),mask=new Uint8Array(n),seen=new Uint8Array(n);
-      let sum=0,count=0;
       for(let k=0,i=0;k<n;k++,i+=4){
         rg[k]=Math.round(.299*ref[i]+.587*ref[i+1]+.114*ref[i+2]);
         cg[k]=Math.round(.299*cur[i]+.587*cur[i+1]+.114*cur[i+2]);
       }
-      // Compensation limitée des petites variations globales de luminosité.
-      for(let y=6;y<h-6;y+=12)for(let x=6;x<w-6;x+=12){const k=y*w+x;sum+=cg[k]-rg[k];count++}
-      const offset=Math.max(-25,Math.min(25,sum/Math.max(1,count)));
-      for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
-        const k=y*w+x;
-        if(rg[k]+offset-cg[k]>42 && cg[k]<205)mask[k]=1;
+
+      // Recherche d'un petit décalage entre la référence et l'image actuelle.
+      // Le calcul est fait sur une grille réduite pour rester léger sur iPhone.
+      const scale=4, sw=Math.floor(w/scale), sh=Math.floor(h/scale);
+      let best={dx:0,dy:0,score:Infinity};
+      const margin=8;
+      for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+        let sum=0,samples=0;
+        for(let y=margin;y<sh-margin;y+=3)for(let x=margin;x<sw-margin;x+=3){
+          const xx=x+dx,yy=y+dy;
+          if(xx<1||xx>=sw-1||yy<1||yy>=sh-1)continue;
+          const a=(y*scale)*w+x*scale,b=(yy*scale)*w+xx*scale;
+          const agx=rg[a+scale]-rg[a-scale],agy=rg[a+scale*w]-rg[a-scale*w];
+          const bgx=cg[b+scale]-cg[b-scale],bgy=cg[b+scale*w]-cg[b-scale*w];
+          sum+=Math.min(180,Math.abs(agx-bgx)+Math.abs(agy-bgy));samples++;
+        }
+        const score=sum/Math.max(1,samples);
+        if(score<best.score)best={dx,dy,score};
       }
+      const dx=best.dx*scale,dy=best.dy*scale;
+
+      // Compensation de luminosité globale après alignement.
+      let sum=0,count=0;
+      for(let y=12;y<h-12;y+=12)for(let x=12;x<w-12;x+=12){
+        const rx=x-dx,ry=y-dy;
+        if(rx<0||rx>=w||ry<0||ry>=h)continue;
+        const k=y*w+x;sum+=cg[k]-rg[ry*w+rx];count++;
+      }
+      const offset=Math.max(-35,Math.min(35,sum/Math.max(1,count)));
+      const threshold=Number($('liveSensitivity')?.value||26);
+
+      // Recherche de nouvelles zones assombries, en ignorant les bords de l'image.
+      for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++){
+        const rx=x-dx,ry=y-dy;
+        if(rx<3||rx>=w-3||ry<3||ry>=h-3)continue;
+        const k=y*w+x,rk=ry*w+rx;
+        const darkening=rg[rk]+offset-cg[k];
+        if(darkening>threshold&&cg[k]<220)mask[k]=1;
+      }
+
       const candidates=[];
       for(let k=0;k<n;k++){
         if(!mask[k]||seen[k])continue;
@@ -357,26 +394,28 @@
           }
         }
         const bw=maxX-minX+1,bh=maxY-minY+1,aspect=Math.max(bw,bh)/Math.max(1,Math.min(bw,bh)),fill=area/(bw*bh);
-        if(area>=10&&area<=450&&bw>=3&&bh>=3&&bw<=32&&bh<=32&&aspect<=1.8&&fill>=.3)
-          candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(5,Math.max(bw,bh)*.7),area});
+        // Plage plus tolérante : les impacts observés à travers la longue-vue peuvent être flous.
+        if(area>=5&&area<=1800&&bw>=2&&bh>=2&&bw<=60&&bh<=60&&aspect<=2.8&&fill>=.12)
+          candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(5,Math.max(bw,bh)*.65),area});
       }
+
       const merged=[];
       candidates.sort((a,b)=>b.area-a.area).forEach(c=>{
-        const m=merged.find(q=>Math.hypot(q.x-c.x,q.y-c.y)<14);
+        const m=merged.find(q=>Math.hypot(q.x-c.x,q.y-c.y)<18);
         if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r);m.area+=c.area}
       });
-      // Suivi temporel : une zone doit réapparaître près du même point sur plusieurs images.
+
+      // Confirmation temporelle : une marque doit rester au même endroit sur plusieurs images.
       const nowTracks=[];
       merged.forEach(c=>{
-        let t=liveTracks.find(q=>!q.used && Math.hypot(q.x-c.x,q.y-c.y)<18);
+        let t=liveTracks.find(q=>!q.used&&Math.hypot(q.x-c.x,q.y-c.y)<22);
         if(t){t.x=t.x*.55+c.x*.45;t.y=t.y*.55+c.y*.45;t.r=Math.max(t.r,c.r);t.hits++;t.missed=0;nowTracks.push(t)}
         else {t={x:c.x,y:c.y,r:c.r,hits:1,missed:0,used:false};nowTracks.push(t)}
       });
       liveTracks.forEach(t=>{if(!nowTracks.includes(t))t.missed++});
       liveTracks=nowTracks.concat(liveTracks.filter(t=>t.missed<3&&!nowTracks.includes(t)));
-      const newlyConfirmed=liveTracks.filter(t=>!t.used&&t.hits>=4);
+      const newlyConfirmed=liveTracks.filter(t=>!t.used&&t.hits>=3);
       newlyConfirmed.forEach(t=>{
-        // Empêche de recompter une marque déjà confirmée dans cette séance vidéo.
         const duplicate=liveConfirmed.some(q=>Math.hypot(q.x-t.x,q.y-t.y)<22);
         if(duplicate){t.used=true;return}
         t.used=true;liveConfirmed.push({x:t.x,y:t.y});
@@ -385,16 +424,16 @@
           const r10=Number($('liveTenRadius').value),step=Number($('liveRingStep').value);
           if(r10>0&&step>0){
             const d=Math.hypot(t.x-liveCenter.x,t.y-liveCenter.y);
-            const score=Math.max(0, Math.min(10, 10 - Math.max(0, Math.floor(d / step))));
+            const score=d<=r10?10:Math.max(0,9-Math.floor((d-r10)/step));
             const label=fmt(score);
             if(current){current.shots.push({score,source:'détection vidéo expérimentale'});update()}
             say('Nouvel impact détecté. Score estimé : '+label+' points.');
             $('liveResult').textContent='🔔 NOUVEL IMPACT CONFIRMÉ — '+label+' points estimés.'+(current?' Score ajouté à la séance.':' Démarre une séance pour enregistrer le score.');
-          } else {
+          }else{
             say('Nouvel impact détecté. Calibration du score nécessaire.');
             $('liveResult').textContent='🔔 NOUVEL IMPACT CONFIRMÉ. Vérifie les valeurs de calibration.';
           }
-        } else {
+        }else{
           say('Nouvel impact détecté. Touche le centre du dix pour calibrer le score.');
           $('liveResult').textContent='🔔 NOUVEL IMPACT CONFIRMÉ. Touche le centre du dix pour calibrer le score.';
         }
@@ -402,7 +441,7 @@
       drawLive(frame,liveTracks.filter(t=>t.missed<3));
       $('liveCount').textContent=String(liveConfirmed.length);
       $('liveState').textContent='Surveillance active';
-      if(!newlyConfirmed.length) $('liveResult').textContent='Surveillance en continu. '+liveConfirmed.length+' impact(s) confirmé(s) dans cette session vidéo.';
+      if(!newlyConfirmed.length) $('liveResult').textContent='Surveillance en continu. '+liveConfirmed.length+' impact(s) confirmé(s). Décalage compensé : '+dx+' / '+dy+' px.';
     }catch(err){$('liveResult').textContent='Erreur d’analyse vidéo : '+err.message}
     finally{liveBusy=false}
   }
@@ -424,6 +463,7 @@
     $('liveCenterState').textContent='Centre calibré : x '+Math.round(liveCenter.x)+' px, y '+Math.round(liveCenter.y)+' px.';
     if(liveReference){const frame=liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h);drawLive(frame,liveTracks.filter(t=>t.missed<3))}
   });
+  $('liveSensitivity').addEventListener('input',()=>{$('liveSensitivityValue').textContent=$('liveSensitivity').value});
   $('captureLiveReference').addEventListener('click',captureLiveReference);
   $('startLiveDetection').addEventListener('click',startLiveDetection);
   $('stopLiveDetection').addEventListener('click',stopLiveDetection);
