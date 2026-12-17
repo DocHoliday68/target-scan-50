@@ -97,6 +97,11 @@
         <div class="filebox"><label for="afterPhoto">2. Photo après tirs</label><input id="afterPhoto" type="file" accept="image/*"></div>
       </div>
       <div class="row" style="margin-top:12px"><button id="analyzePhotos" disabled>Analyser les deux photos</button><button id="clearAnalysis" class="secondary">Effacer</button></div>
+      <div style="margin-top:10px">
+        <label for="sensitivity">Sensibilité — augmenter le seuil réduit les faux positifs : <strong id="sensitivityValue">32</strong></label>
+        <input id="sensitivity" type="range" min="18" max="60" step="1" value="32">
+        <p class="hint">Commence à 32. Si trop de zones sont entourées, monte progressivement à 38–45. Si des impacts manquent, redescends vers 24–28.</p>
+      </div>
       <div class="analysis-grid" style="margin-top:12px">
         <div><p class="hint">Photo après tirs</p><canvas id="afterCanvas"></canvas></div>
         <div><p class="hint">Résultat : zones candidates entourées</p><canvas id="resultCanvas"></canvas></div>
@@ -160,7 +165,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.3 · Analyse photo expérimentale</footer>
+<footer>Prototype personnel · Version 0.4 · Analyse photo améliorée</footer>
 
 <script>
 (() => {
@@ -225,41 +230,104 @@
     const n=current.shots.length; say(`Coup numéro ${n} : ${fmt(score)} points. Total : ${fmt(current.shots.reduce((a,b)=>a+b.score,0))} points.`);
   });
 
-  // Comparaison expérimentale de deux photos avec recherche d'un petit décalage global.
+  // Analyse expérimentale v0.4 : alignement par contours, correction de luminosité,
+  // puis recherche de petites zones nouvellement assombries.
   let referenceImage=null, afterImage=null;
   function loadPhoto(file){return new Promise((resolve,reject)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{URL.revokeObjectURL(u);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(u);reject(new Error('Image illisible'))};im.src=u})}
   function updateAnalyzeButton(){$('analyzePhotos').disabled=!(referenceImage&&afterImage)}
   $('referencePhoto').addEventListener('change',async e=>{try{referenceImage=e.target.files[0]?await loadPhoto(e.target.files[0]):null;updateAnalyzeButton()}catch(_){alert('Photo de référence illisible.')}});
   $('afterPhoto').addEventListener('change',async e=>{try{afterImage=e.target.files[0]?await loadPhoto(e.target.files[0]):null;updateAnalyzeButton()}catch(_){alert('Photo après tirs illisible.')}});
-  function findShift(a,b,w,h){
-    const sw=160,sh=Math.max(1,Math.round(h*sw/w)),ca=document.createElement('canvas'),cb=document.createElement('canvas');ca.width=cb.width=sw;ca.height=cb.height=sh;
-    const ax=ca.getContext('2d',{willReadFrequently:true}),bx=cb.getContext('2d',{willReadFrequently:true});ax.drawImage(a,0,0,sw,sh);bx.drawImage(b,0,0,sw,sh);
-    const A=ax.getImageData(0,0,sw,sh).data,B=bx.getImageData(0,0,sw,sh).data;let best={dx:0,dy:0,s:Infinity};
-    for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){let sum=0,n=0;
-      for(let y=12;y<sh-12;y+=4)for(let x=12;x<sw-12;x+=4){let xx=x+dx,yy=y+dy;if(xx<0||xx>=sw||yy<0||yy>=sh)continue;let i=(y*sw+x)*4,j=(yy*sw+xx)*4;
-        sum+=Math.abs((A[i]+A[i+1]+A[i+2])-(B[j]+B[j+1]+B[j+2]));n++}
-      if(sum/Math.max(1,n)<best.s)best={dx,dy,s:sum/Math.max(1,n)}}
-    return {dx:Math.round(best.dx*w/sw),dy:Math.round(best.dy*h/sw)};
+  $('sensitivity').addEventListener('input',()=>{$('sensitivityValue').textContent=$('sensitivity').value});
+  function grayData(canvas){
+    const c=canvas.getContext('2d',{willReadFrequently:true}),d=c.getImageData(0,0,canvas.width,canvas.height).data;
+    const g=new Float32Array(canvas.width*canvas.height);
+    for(let i=0,j=0;i<d.length;i+=4,j++)g[j]=.299*d[i]+.587*d[i+1]+.114*d[i+2];
+    return g;
   }
-  $('analyzePhotos').addEventListener('click',()=>{
+  function findShift(ref,cur,w,h){
+    // Réduction pour accélérer la recherche. Les gradients résistent mieux
+    // aux petites variations globales de luminosité que les couleurs brutes.
+    const sw=240,sh=Math.max(1,Math.round(h*sw/w)),ca=document.createElement('canvas'),cb=document.createElement('canvas');
+    ca.width=cb.width=sw;ca.height=cb.height=sh;
+    const ax=ca.getContext('2d',{willReadFrequently:true}),bx=cb.getContext('2d',{willReadFrequently:true});
+    ax.drawImage(ref,0,0,sw,sh);bx.drawImage(cur,0,0,sw,sh);
+    const A=grayData(ca),B=grayData(cb);
+    let best={dx:0,dy:0,score:Infinity};
+    const margin=14;
+    for(let dy=-12;dy<=12;dy++)for(let dx=-12;dx<=12;dx++){
+      let sum=0,n=0;
+      for(let y=margin;y<sh-margin;y+=3)for(let x=margin;x<sw-margin;x+=3){
+        const xx=x+dx,yy=y+dy;if(xx<2||xx>=sw-2||yy<2||yy>=sh-2)continue;
+        const i=y*sw+x,j=yy*sw+xx;
+        const agx=A[i+1]-A[i-1],agy=A[i+sw]-A[i-sw];
+        const bgx=B[j+1]-B[j-1],bgy=B[j+sw]-B[j-sw];
+        sum+=Math.min(100,Math.abs(agx-bgx)+Math.abs(agy-bgy));n++;
+      }
+      const score=sum/Math.max(1,n);
+      if(score<best.score)best={dx,dy,score};
+    }
+    return {dx:Math.round(best.dx*w/sw),dy:Math.round(best.dy*h/sw),quality:best.score};
+  }
+  function estimateTone(ref,cur,w,h,dx,dy){
+    // Ajuste linéaire global cur ≈ gain*ref + offset, échantillonné
+    // largement pour que quelques impacts ne biaisent pas l'estimation.
+    let n=0,sx=0,sy=0,sxx=0,sxy=0;
+    for(let y=30;y<h-30;y+=9)for(let x=30;x<w-30;x+=9){
+      const rx=x-dx,ry=y-dy;if(rx<0||rx>=w||ry<0||ry>=h)continue;
+      const a=ref[ry*w+rx],b=cur[y*w+x];
+      sx+=a;sy+=b;sxx+=a*a;sxy+=a*b;n++;
+    }
+    const den=n*sxx-sx*sx;
+    const gain=den?Math.max(.75,Math.min(1.3,(n*sxy-sx*sy)/den)):1;
+    const offset=n?(sy-gain*sx)/n:0;
+    return {gain,offset};
+  }
+  function analyze(){
     if(!referenceImage||!afterImage)return;
-    const w=Math.min(850,afterImage.width),h=Math.round(afterImage.height*w/afterImage.width),a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=w;a.height=b.height=h;
-    const ac=a.getContext('2d',{willReadFrequently:true}),bc=b.getContext('2d',{willReadFrequently:true});ac.drawImage(referenceImage,0,0,w,h);bc.drawImage(afterImage,0,0,w,h);
-    const shift=findShift(a,b,w,h),A=ac.getImageData(0,0,w,h).data,B=bc.getImageData(0,0,w,h).data,mask=new Uint8Array(w*h),seen=new Uint8Array(w*h);
-    for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){let xx=x+shift.dx,yy=y+shift.dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;let i=(y*w+x)*4,j=(yy*w+xx)*4;
-      let d=Math.abs(B[j]-A[i])+Math.abs(B[j+1]-A[i+1])+Math.abs(B[j+2]-A[i+2]);
-      if(d>90&&Math.max(B[j],B[j+1],B[j+2])<165)mask[y*w+x]=1}
+    const w=Math.min(900,afterImage.width),h=Math.round(afterImage.height*w/afterImage.width);
+    const a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=w;a.height=b.height=h;
+    const ac=a.getContext('2d',{willReadFrequently:true}),bc=b.getContext('2d',{willReadFrequently:true});
+    ac.drawImage(referenceImage,0,0,w,h);bc.drawImage(afterImage,0,0,w,h);
+    const shift=findShift(a,b,w,h),A=grayData(a),B=grayData(b),tone=estimateTone(A,B,w,h,shift.dx,shift.dy);
+    const threshold=Number($('sensitivity').value),mask=new Uint8Array(w*h),seen=new Uint8Array(w*h);
+    // Un impact neuf apparaît généralement plus sombre que le papier de référence.
+    for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++){
+      const rx=x-shift.dx,ry=y-shift.dy;if(rx<2||rx>=w-2||ry<2||ry>=h-2)continue;
+      const expected=tone.gain*A[ry*w+rx]+tone.offset;
+      const darkening=expected-B[y*w+x];
+      if(darkening>threshold && B[y*w+x]<205)mask[y*w+x]=1;
+    }
     const found=[];
-    for(let k=0;k<w*h;k++){if(!mask[k]||seen[k])continue;let st=[k];seen[k]=1;let area=0,minX=w,minY=h,maxX=0,maxY=0;
-      while(st.length){let q=st.pop(),x=q%w,y=(q/w)|0;area++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
-        for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){let z=yy*w+xx;if(mask[z]&&!seen[z]){seen[z]=1;st.push(z)}}}
-      let bw=maxX-minX+1,bh=maxY-minY+1;if(area>=7&&area<=650&&bw>=3&&bh>=3&&bw<48&&bh<48)found.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(7,Math.max(bw,bh)*.7),area})}
-    const merged=[];found.sort((x,y)=>y.area-x.area).forEach(c=>{let m=merged.find(v=>Math.hypot(v.x-c.x,v.y-c.y)<15);if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r)}});
-    const out=$('resultCanvas'),prev=$('afterCanvas');prev.width=out.width=w;prev.height=out.height=h;prev.getContext('2d').drawImage(b,0,0);out.width=w;out.height=h;out.getContext('2d').drawImage(b,0,0);
-    const ctx=out.getContext('2d');ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=3;ctx.font='bold 18px system-ui';
+    for(let k=0;k<w*h;k++){
+      if(!mask[k]||seen[k])continue;
+      const stack=[k];seen[k]=1;let area=0,minX=w,minY=h,maxX=0,maxY=0;
+      while(stack.length){
+        const q=stack.pop(),x=q%w,y=(q/w)|0;area++;
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+          const z=yy*w+xx;if(mask[z]&&!seen[z]){seen[z]=1;stack.push(z)}
+        }
+      }
+      const bw=maxX-minX+1,bh=maxY-minY+1,aspect=Math.max(bw,bh)/Math.max(1,Math.min(bw,bh)),fill=area/(bw*bh);
+      // Écarte les traits fins des anneaux et la plupart des caractères imprimés.
+      if(area>=8&&area<=420&&bw>=3&&bh>=3&&bw<=38&&bh<=38&&aspect<=2.25&&fill>=.20){
+        found.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(6,Math.max(bw,bh)*.72),area});
+      }
+    }
+    // Regroupe les fragments d'un même impact.
+    const merged=[];
+    found.sort((x,y)=>y.area-x.area).forEach(c=>{
+      const m=merged.find(v=>Math.hypot(v.x-c.x,v.y-c.y)<19);
+      if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r);m.area+=c.area}
+    });
+    const prev=$('afterCanvas'),out=$('resultCanvas');
+    prev.width=out.width=w;prev.height=out.height=h;
+    prev.getContext('2d').drawImage(b,0,0);out.width=w;out.height=h;out.getContext('2d').drawImage(b,0,0);
+    const ctx=out.getContext('2d');ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=3;ctx.font='bold 19px system-ui';
     merged.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
-    $('analysisResult').innerHTML='Zones candidates : <strong>'+merged.length+'</strong>. Décalage estimé : '+shift.dx+' px horizontal, '+shift.dy+' px vertical. Vérifie les cercles un par un ; ce résultat n’est pas encore un comptage certifié.';
-  });
+    $('analysisResult').innerHTML='Zones candidates : <strong>'+merged.length+'</strong>. Décalage estimé : '+shift.dx+' px horizontal, '+shift.dy+' px vertical. Correction luminosité : ×'+tone.gain.toFixed(2)+' et '+tone.offset.toFixed(1)+'. Seuil : '+threshold+'. Vérifie chaque cercle : ce n’est pas encore un comptage certifié.';
+  }
+  $('analyzePhotos').addEventListener('click',analyze);
   $('clearAnalysis').addEventListener('click',()=>{referenceImage=afterImage=null;$('referencePhoto').value='';$('afterPhoto').value='';['afterCanvas','resultCanvas'].forEach(id=>{let c=$(id);c.width=c.height=1});$('analysisResult').textContent='En attente des deux photographies.';updateAnalyzeButton()});
 
   $('voiceTest').addEventListener('click',()=>say('Bienvenue dans Target Scan 50. Le test vocal fonctionne.'));
