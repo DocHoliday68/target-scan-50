@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.2</title>
+  <title>TARGET SCAN 50 – V0.5.3</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.2</h1>
+  <h1>TARGET SCAN 50 – V0.5.3</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -108,7 +108,17 @@
         <div class="stat"><small>Zones candidates</small><strong id="liveCount">0</strong></div>
       </div>
       <p id="liveResult" class="result" aria-live="polite">Active la caméra, stabilise la cible, puis capture une référence.</p>
-      <p class="notice">Prototype expérimental : une différence vidéo n’est pas nécessairement un impact. Les mouvements, vibrations, changements de lumière ou de mise au point peuvent créer des faux positifs. Aucun score n’est calculé automatiquement par ce module.</p>
+      <div class="card" style="background:var(--panel2);margin-top:12px">
+        <h2>Calibration du score en direct</h2>
+        <p class="hint">Après capture de la référence, touche le centre du 10 sur l'image vidéo ci-dessus. Renseigne ensuite le rayon du 10 et l'écart entre anneaux en pixels. Cette estimation doit être vérifiée sur ta cible réelle.</p>
+        <p id="liveCenterState" class="hint">Centre non défini : touche le centre du 10 sur l'image analysée.</p>
+        <div class="calibration">
+          <div><label for="liveTenRadius">Rayon du 10 (pixels)</label><input id="liveTenRadius" type="number" min="1" step="0.5" value="12"></div>
+          <div><label for="liveRingStep">Écart par anneau (pixels)</label><input id="liveRingStep" type="number" min="1" step="0.5" value="10"></div>
+        </div>
+        <p class="hint">La voix annonce un score estimé uniquement après confirmation temporelle d'une nouvelle zone. Une détection visuelle peut rester erronée.</p>
+      </div>
+      <p class="notice">Prototype expérimental : une zone doit persister sur plusieurs images avant d'être annoncée. Les mouvements, vibrations, changements de lumière ou de mise au point peuvent encore créer des faux positifs. Le score est une estimation géométrique dépendant de la calibration manuelle, pas un résultat officiel.</p>
     </div>
 
     <div class="card" id="photoAnalysis">
@@ -199,7 +209,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.2 · Filtrage des caractères imprimés · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.3 · Filtrage des caractères imprimés · Score expérimental</footer>
 
 <script>
 (() => {
@@ -267,6 +277,7 @@
 
   // Surveillance vidéo expérimentale : comparaison à une référence capturée.
   let liveReference=null, liveTimer=null, liveBusy=false;
+  let liveCenter=null, liveTracks=[], liveConfirmed=[], liveNextShot=1;
   const liveCanvasWork=document.createElement('canvas');
   const liveCtxWork=liveCanvasWork.getContext('2d',{willReadFrequently:true});
   function captureLiveReference(){
@@ -276,6 +287,7 @@
     liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
     const im=liveCtxWork.getImageData(0,0,w,h);
     liveReference={w,h,data:new Uint8ClampedArray(im.data)};
+    liveTracks=[];liveConfirmed=[];liveCenter=null;$('liveCenterState').textContent='Centre non défini : touche le centre du 10 sur l’image analysée.';
     $('startLiveDetection').disabled=false;$('liveCount').textContent='0';
     $('liveState').textContent='Référence capturée';
     $('liveResult').textContent='Référence enregistrée ('+w+' × '+h+' px). Garde la longue-vue immobile puis lance la surveillance.';
@@ -286,6 +298,7 @@
     const ctx=c.getContext('2d');ctx.putImageData(frame,0,0);
     ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=2;ctx.font='bold 16px system-ui';
     candidates.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
+    if(liveCenter){ctx.strokeStyle='#50dfb0';ctx.lineWidth=2;ctx.beginPath();ctx.arc(liveCenter.x,liveCenter.y,7,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(liveCenter.x-12,liveCenter.y);ctx.lineTo(liveCenter.x+12,liveCenter.y);ctx.moveTo(liveCenter.x,liveCenter.y-12);ctx.lineTo(liveCenter.x,liveCenter.y+12);ctx.stroke()}
   }
   function analyzeLiveFrame(){
     if(liveBusy||!liveReference||!stream)return;
@@ -328,12 +341,43 @@
         const m=merged.find(q=>Math.hypot(q.x-c.x,q.y-c.y)<14);
         if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r);m.area+=c.area}
       });
-      drawLive(frame,merged);
-      $('liveCount').textContent=String(merged.length);
+      // Suivi temporel : une zone doit réapparaître près du même point sur plusieurs images.
+      const nowTracks=[];
+      merged.forEach(c=>{
+        let t=liveTracks.find(q=>!q.used && Math.hypot(q.x-c.x,q.y-c.y)<18);
+        if(t){t.x=t.x*.55+c.x*.45;t.y=t.y*.55+c.y*.45;t.r=Math.max(t.r,c.r);t.hits++;t.missed=0;nowTracks.push(t)}
+        else {t={x:c.x,y:c.y,r:c.r,hits:1,missed:0,used:false};nowTracks.push(t)}
+      });
+      liveTracks.forEach(t=>{if(!nowTracks.includes(t))t.missed++});
+      liveTracks=nowTracks.concat(liveTracks.filter(t=>t.missed<3&&!nowTracks.includes(t)));
+      const newlyConfirmed=liveTracks.filter(t=>!t.used&&t.hits>=4);
+      newlyConfirmed.forEach(t=>{
+        // Empêche de recompter une marque déjà confirmée dans cette séance vidéo.
+        const duplicate=liveConfirmed.some(q=>Math.hypot(q.x-t.x,q.y-t.y)<22);
+        if(duplicate){t.used=true;return}
+        t.used=true;liveConfirmed.push({x:t.x,y:t.y});
+        if(liveCenter){
+          const r10=Number($('liveTenRadius').value),step=Number($('liveRingStep').value);
+          if(r10>0&&step>0){
+            const d=Math.hypot(t.x-liveCenter.x,t.y-liveCenter.y);
+            const score=Number(Math.max(0,Math.min(10.9,10.9-Math.max(0,(d-r10)/step))).toFixed(1));
+            const label=fmt(score);
+            if(current){current.shots.push({score,source:'détection vidéo expérimentale'});update()}
+            say('Nouvel impact détecté. Score estimé : '+label+' points.');
+            $('liveResult').textContent='Nouvel impact confirmé temporellement : '+label+' points estimés.'+(current?' Score ajouté à la séance.':' Démarre une séance pour enregistrer le score.');
+          } else {
+            say('Nouvel impact détecté. Calibration du score nécessaire.');
+            $('liveResult').textContent='Nouvel impact repéré. Vérifie les valeurs de calibration.';
+          }
+        } else {
+          say('Nouvel impact détecté. Touche le centre du dix pour calibrer le score.');
+          $('liveResult').textContent='Nouvel impact repéré. Calibration du centre nécessaire avant le calcul du score.';
+        }
+      });
+      drawLive(frame,liveTracks.filter(t=>t.missed<3));
+      $('liveCount').textContent=String(liveConfirmed.length);
       $('liveState').textContent='Surveillance active';
-      $('liveResult').textContent=merged.length
-        ? merged.length+' zone(s) candidate(s). Vérifie visuellement : mouvement et lumière peuvent créer des faux positifs.'
-        : 'Aucune zone candidate à cet instant. Surveillance en cours.';
+      if(!newlyConfirmed.length) $('liveResult').textContent='Surveillance en continu. '+liveConfirmed.length+' impact(s) confirmé(s) dans cette session vidéo.';
     }catch(err){$('liveResult').textContent='Erreur d’analyse vidéo : '+err.message}
     finally{liveBusy=false}
   }
@@ -349,6 +393,12 @@
     if($('startLiveDetection'))$('startLiveDetection').disabled=!(stream&&liveReference);
     if($('liveState')&&liveReference)$('liveState').textContent='En pause';
   }
+  $('liveCanvas').addEventListener('click',e=>{
+    const c=$('liveCanvas'),r=c.getBoundingClientRect();
+    liveCenter={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};
+    $('liveCenterState').textContent='Centre calibré : x '+Math.round(liveCenter.x)+' px, y '+Math.round(liveCenter.y)+' px.';
+    if(liveReference){const frame=liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h);drawLive(frame,liveTracks.filter(t=>t.missed<3))}
+  });
   $('captureLiveReference').addEventListener('click',captureLiveReference);
   $('startLiveDetection').addEventListener('click',startLiveDetection);
   $('stopLiveDetection').addEventListener('click',stopLiveDetection);
