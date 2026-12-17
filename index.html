@@ -94,7 +94,7 @@
 
     <div class="card" id="photoAnalysis">
       <h2>Analyse photo — comparaison de deux images</h2>
-      <p class="hint">Charge la photo de référence sans impact, puis la photo après tirs. L'analyse recherche les petites zones qui ont changé. Vérifie chaque cercle : cette fonction est expérimentale.</p>
+      <p class="hint">Charge la photo de référence sans impact, puis la photo après tirs. L'analyse recherche les petites zones qui ont changé. Les zones déjà imprimées sur la cible (chiffres, traits et anneaux) sont écartées à partir de la photo de référence. Vérifie chaque cercle : cette fonction est expérimentale.</p>
       <div class="row">
         <div class="filebox"><label for="referencePhoto">1. Photo de référence (cible vierge)</label><input id="referencePhoto" type="file" accept="image/*"></div>
         <div class="filebox"><label for="afterPhoto">2. Photo après tirs</label><input id="afterPhoto" type="file" accept="image/*"></div>
@@ -180,7 +180,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5 · Estimation de score expérimentale</footer>
+<footer>Prototype personnel · Version 0.5.1 · Filtrage des caractères imprimés · Score expérimental</footer>
 
 <script>
 (() => {
@@ -305,9 +305,21 @@
     ac.drawImage(referenceImage,0,0,w,h);bc.drawImage(afterImage,0,0,w,h);
     const shift=findShift(a,b,w,h),A=grayData(a),B=grayData(b),tone=estimateTone(A,B,w,h,shift.dx,shift.dy);
     const threshold=Number($('sensitivity').value),mask=new Uint8Array(w*h),seen=new Uint8Array(w*h);
+    // Les chiffres, anneaux et repères imprimés existent déjà sur la photo vierge.
+    // On ignore donc les différences situées sur ou juste à côté d'une encre sombre
+    // de la référence : cela évite que le léger décalage entre les photos transforme
+    // les contours des chiffres en faux impacts.
+    function nearPrintedInk(x,y){
+      for(let oy=-2;oy<=2;oy++)for(let ox=-2;ox<=2;ox++){
+        const px=x+ox,py=y+oy;
+        if(px>=0&&px<w&&py>=0&&py<h&&A[py*w+px]<112)return true;
+      }
+      return false;
+    }
     // Un impact neuf apparaît généralement plus sombre que le papier de référence.
     for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++){
-      const rx=x-shift.dx,ry=y-shift.dy;if(rx<2||rx>=w-2||ry<2||ry>=h-2)continue;
+      const rx=x-shift.dx,ry=y-shift.dy;if(rx<3||rx>=w-3||ry<3||ry>=h-3)continue;
+      if(nearPrintedInk(rx,ry))continue;
       const expected=tone.gain*A[ry*w+rx]+tone.offset;
       const darkening=expected-B[y*w+x];
       if(darkening>threshold && B[y*w+x]<205)mask[y*w+x]=1;
@@ -324,8 +336,9 @@
         }
       }
       const bw=maxX-minX+1,bh=maxY-minY+1,aspect=Math.max(bw,bh)/Math.max(1,Math.min(bw,bh)),fill=area/(bw*bh);
-      // Écarte les traits fins des anneaux et la plupart des caractères imprimés.
-      if(area>=8&&area<=420&&bw>=3&&bh>=3&&bw<=38&&bh<=38&&aspect<=2.25&&fill>=.20){
+      // Un impact est généralement compact : filtre renforcé contre les fragments
+      // de chiffres et de texte qui auraient échappé au masque d'encre.
+      if(area>=8&&area<=420&&bw>=3&&bh>=3&&bw<=38&&bh<=38&&aspect<=1.9&&fill>=.27){
         found.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(6,Math.max(bw,bh)*.72),area});
       }
     }
