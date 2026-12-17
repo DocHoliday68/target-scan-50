@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.7</title>
+  <title>TARGET SCAN 50 – V0.6.1</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,13 +69,12 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.7</h1>
+  <h1>TARGET SCAN 50 – V0.6.1</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
   <nav class="tabs">
     <button class="tab active" data-tab="seance">Séance</button>
-    <button class="tab" data-tab="cible">Cible</button>
     <button class="tab" data-tab="historique">Historique</button>
   </nav>
 
@@ -84,57 +83,69 @@
       <div class="row" style="justify-content:space-between">
         <h2>Caméra de la longue-vue</h2><span class="badge" id="cameraState">Caméra arrêtée</span>
       </div>
-      <video id="video" autoplay playsinline muted></video>
+      <div id="cameraViewport" style="overflow:hidden;position:relative;border-radius:12px;background:#05090d">
+        <video id="video" autoplay playsinline muted style="transform-origin:center center"></video>
+      </div>
+      <div class="card" style="background:var(--panel2);margin-top:10px;padding:10px">
+        <label for="cameraZoom">Zoom caméra : <strong id="cameraZoomValue">1,0×</strong></label>
+        <input id="cameraZoom" type="range" min="1" max="3" step="0.1" value="1">
+        <div class="calibration" style="margin-top:8px">
+          <div><label for="cameraPanX">Déplacement horizontal</label><input id="cameraPanX" type="range" min="-50" max="50" value="0"></div>
+          <div><label for="cameraPanY">Déplacement vertical</label><input id="cameraPanY" type="range" min="-50" max="50" value="0"></div>
+        </div>
+        <button id="resetCameraView" class="secondary" style="margin-top:8px">Réinitialiser le cadrage</button>
+        <p class="hint">Ajuste le zoom et le cadrage avant de capturer la référence. Garde exactement le même cadrage pendant la séance.</p>
+      </div>
       <div class="row" style="margin-top:11px">
-        <button id="startCamera">Activer la caméra</button>
+        <button id="startCamera">1 · Activer la caméra</button>
         <button id="stopCamera" class="secondary" disabled>Arrêter</button>
       </div>
       <p class="hint">Sur iPhone, l'accès caméra nécessite Safari et une adresse sécurisée HTTPS (ou localhost). Autorise Safari à utiliser la caméra.</p>
     </div>
 
     <div class="card" id="liveDetection">
-      <h2>Détection vidéo — cible concentrique A4</h2>
-      <div class="notice" style="margin-bottom:10px">
-        <strong>Modèle actif : TARGET SCAN 50 — V3</strong><br>
-        Feuille A4 · diamètre extérieur 180 mm · 9 anneaux concentriques · barème expérimental : 10 au centre, puis 9 à 2, 0 hors cible.
-      </div>
-      <p class="hint">Pour chaque série : vise une cible vierge et stable, capture la référence, puis démarre la surveillance. Ne touche plus à la longue-vue ni à la mise au point. La détection V0.5.9 compense les petits décalages de cadrage et propose un réglage de sensibilité. Le centre et l’échelle en pixels restent à calibrer.</p>
-      <div class="row">
-        <button id="captureLiveReference" disabled>1. Capturer la référence</button>
-        <button id="startLiveDetection" disabled>2. Surveiller les changements</button>
+      <h2>Détection des impacts</h2>
+      <p class="hint">Garde la longue-vue et la cible parfaitement immobiles pendant la calibration.</p>
+      <div class="row" style="margin-bottom:10px">
+        <button id="captureLiveReference" disabled>2 · Capturer la cible vierge</button>
+        <button id="startLiveDetection" disabled>4 · Démarrer la surveillance</button>
         <button id="stopLiveDetection" class="secondary" disabled>Arrêter</button>
       </div>
-      <div class="analysis-grid" style="margin-top:12px">
-        <div><p class="hint">Image vidéo analysée</p><canvas id="liveCanvas"></canvas></div>
+      <div class="analysis-grid">
+        <div><p class="hint">Image de la cible — touche le centre du 10 après la capture</p><canvas id="liveCanvas"></canvas></div>
       </div>
-      <div style="margin-top:10px">
-        <label for="liveSensitivity">Sensibilité de la détection vidéo : <strong id="liveSensitivityValue">26</strong></label>
-        <input id="liveSensitivity" type="range" min="12" max="65" step="1" value="26">
-        <p class="hint">Commence à 26. Si aucun impact n'est détecté, descends vers 18–22. Si des fausses détections apparaissent, remonte vers 32–40.</p>
+      <div id="centerConfirmPanel" class="card" style="display:none;background:var(--panel2);margin-top:10px">
+        <p class="result">Le point sélectionné est-il bien au centre du 10 ?</p>
+        <div class="row">
+          <button id="confirmCenter">Oui, confirmer le centre</button>
+          <button id="cancelCenter" class="secondary">Non, recommencer</button>
+        </div>
       </div>
       <div class="stats" style="margin-top:10px">
         <div class="stat"><small>État</small><strong id="liveState" style="font-size:16px">En attente</strong></div>
-        <div class="stat"><small>Impacts confirmés</small><strong id="liveCount">0</strong></div>
+        <div class="stat"><small>Impacts détectés</small><strong id="liveCount">0</strong></div>
       </div>
-      <p id="liveResult" class="result" aria-live="polite">Active la caméra, stabilise la cible, puis capture une référence.</p>
+      <p id="liveResult" class="result" aria-live="polite">Étape 1 : active la caméra.</p>
       <div class="card" style="background:var(--panel2);margin-top:12px">
-        <h2>Calibration simplifiée</h2>
-        <p class="hint">Après la capture de référence, touche une seule fois le centre du 10 sur l'image. TARGET SCAN 50 essaiera ensuite de mesurer automatiquement l'espacement des anneaux visibles.</p>
-        <p id="liveCenterState" class="hint">Étape 1 : capture la référence, puis touche le centre du 10 sur l'image.</p>
-        <p id="liveScaleState" class="hint">Échelle des anneaux : en attente de la calibration.</p>
+        <h2>Calibration</h2>
+        <p id="liveCenterState" class="hint">En attente de la capture de la cible vierge.</p>
+        <p id="liveScaleState" class="hint">Les anneaux seront recherchés automatiquement après le pointage du centre.</p>
         <details style="margin-top:8px"><summary>Réglages avancés</summary>
           <div class="calibration" style="margin-top:10px">
             <div><label for="liveTenRadius">Rayon du 10 (pixels)</label><input id="liveTenRadius" type="number" min="1" step="0.5" value="12"></div>
             <div><label for="liveRingStep">Écart par anneau (pixels)</label><input id="liveRingStep" type="number" min="1" step="0.5" value="10"></div>
           </div>
+          <div style="margin-top:10px">
+            <label for="liveSensitivity">Sensibilité : <strong id="liveSensitivityValue">26</strong></label>
+            <input id="liveSensitivity" type="range" min="12" max="65" step="1" value="26">
+            <p class="hint">Valeur initiale conseillée : 26. À ajuster seulement si nécessaire.</p>
+          </div>
         </details>
-        <p class="hint">Le score reste une estimation expérimentale. Si les anneaux sont trop peu visibles sur l'image, le logiciel te le signalera plutôt que d'inventer une échelle.</p>
       </div>
-      <p class="hint">À propos des QR codes : les repères T50A à T50D de la feuille identifient visuellement ses quatre coins, mais cette version ne les décode pas encore automatiquement. Comme ils sont dans les coins de la feuille, ils peuvent aussi être hors champ lorsque la longue-vue zoome sur le centre.</p>
-      <p class="notice">Procédure : caméra active → cible vierge immobile → « Capturer la référence » → « Surveiller les changements » → effectuer les tirs sans toucher au cadrage. La surveillance ne peut pas retrouver un impact déjà présent au moment de la capture. Les résultats restent expérimentaux et doivent être vérifiés visuellement.</p>
+      <p class="notice">Le score est expérimental et doit être vérifié visuellement. La surveillance ne peut pas retrouver un impact déjà présent au moment de la capture.</p>
     </div>
 
-    <div class="card" id="photoAnalysis">
+    <details class="card" id="photoAnalysis"><summary>Outil secondaire : analyse de photos</summary><div style="margin-top:12px">
       <h2>Analyse photo — comparaison de deux images</h2>
       <p class="hint">Charge la photo de référence sans impact, puis la photo après tirs. L'analyse recherche les petites zones qui ont changé. Les zones déjà imprimées sur la cible (chiffres, traits et anneaux) sont écartées à partir de la photo de référence. Vérifie chaque cercle : cette fonction est expérimentale.</p>
       <div class="row">
@@ -165,7 +176,7 @@
         <p class="notice">Les scores sont indicatifs : la règle de cordon, le diamètre réel du projectile, la géométrie exacte de la C50 et la calibration optique ne sont pas encore pris en compte. Ne les utilise pas comme résultats officiels.</p>
       </div>
       <p class="notice">Détection expérimentale : vérifie les cercles avant toute estimation. Les faux positifs restent possibles.</p>
-    </div>
+    </div></div></details>
 
     <div class="card">
       <h2>Séance d'entraînement</h2>
@@ -192,7 +203,7 @@
     </div>
   </section>
 
-  <section id="cible" class="view">
+  <section id="cible" class="view" style="display:none">
     <div class="card">
       <h2>Cible C50 — aperçu schématique</h2>
       <p class="hint">Cette cible est une représentation de travail, pas un gabarit homologué ni une mesure de score. Les impacts ajoutés ici sont placés manuellement pour tester l'interface.</p>
@@ -223,7 +234,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.9 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.6.1 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -363,12 +374,23 @@
       li.append(left,right);$('historyList').appendChild(li);
     });
   }
+  ['cameraZoom','cameraPanX','cameraPanY'].forEach(id=>$(id).addEventListener('input',()=>{
+    cameraZoom=Number($('cameraZoom').value);
+    cameraPanX=Number($('cameraPanX').value);
+    cameraPanY=Number($('cameraPanY').value);
+    updateCameraView();
+  }));
+  $('resetCameraView').addEventListener('click',()=>{
+    $('cameraZoom').value=1;$('cameraPanX').value=0;$('cameraPanY').value=0;
+    cameraZoom=1;cameraPanX=0;cameraPanY=0;updateCameraView();
+  });
+  updateCameraView();
   $('startCamera').addEventListener('click',async()=>{
     try{
       if(!navigator.mediaDevices?.getUserMedia) throw new Error('Caméra indisponible. Ouvre cette page dans Safari avec une adresse HTTPS.');
       stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
       $('video').srcObject=stream;await $('video').play();$('cameraState').textContent='Caméra active';$('startCamera').disabled=true;$('stopCamera').disabled=false;
-      $('captureLiveReference').disabled=false;$('liveState').textContent='Caméra active';$('liveResult').textContent='Stabilise la cible puis capture la référence.';
+      $('captureLiveReference').disabled=false;$('liveState').textContent='Caméra active';$('liveResult').textContent='Étape 2 : vise une cible vierge, stabilise l’image puis capture la référence.';
     }catch(e){alert('Impossible d’activer la caméra : '+e.message)}
   });
   function stopCamera(){stopLiveDetection();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('video').srcObject=null;$('cameraState').textContent='Caméra arrêtée';$('startCamera').disabled=false;$('stopCamera').disabled=true;$('captureLiveReference').disabled=true;$('startLiveDetection').disabled=true;$('liveState').textContent='Caméra arrêtée'}
@@ -392,7 +414,21 @@
 
   // Surveillance vidéo expérimentale : comparaison à une référence capturée.
   let liveReference=null, liveTimer=null, liveBusy=false;
-  let liveCenter=null, liveTracks=[], liveConfirmed=[], liveNextShot=1;
+  let liveCenter=null, pendingLiveCenter=null, liveTracks=[], liveConfirmed=[], liveNextShot=1;
+  let cameraZoom=1, cameraPanX=0, cameraPanY=0;
+  function updateCameraView(){
+    const v=$('video'),z=cameraZoom;
+    v.style.transform='translate('+cameraPanX+'%,'+cameraPanY+'%) scale('+z+')';
+    $('cameraZoomValue').textContent=z.toFixed(1).replace('.',',')+'×';
+  }
+  function drawCroppedVideo(ctx,v,w,h){
+    const vw=v.videoWidth,vh=v.videoHeight,z=cameraZoom;
+    const sw=vw/z,sh=vh/z;
+    const maxX=vw-sw,maxY=vh-sh;
+    const sx=maxX/2+(cameraPanX/50)*(maxX/2);
+    const sy=maxY/2+(cameraPanY/50)*(maxY/2);
+    ctx.drawImage(v,Math.max(0,Math.min(maxX,sx)),Math.max(0,Math.min(maxY,sy)),sw,sh,0,0,w,h);
+  }
   const liveCanvasWork=document.createElement('canvas');
   const liveCtxWork=liveCanvasWork.getContext('2d',{willReadFrequently:true});
   // Estime l'espacement des anneaux à partir de la référence autour du centre touché.
@@ -450,13 +486,13 @@
     const v=$('video');
     if(!stream||v.readyState<2||!v.videoWidth){$('liveResult').textContent='Aucune image caméra exploitable pour le moment.';return}
     const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);
-    liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
+    liveCanvasWork.width=w;liveCanvasWork.height=h;drawCroppedVideo(liveCtxWork,v,w,h);
     const im=liveCtxWork.getImageData(0,0,w,h);
     liveReference={w,h,data:new Uint8ClampedArray(im.data)};
-    liveTracks=[];liveConfirmed=[];liveCenter=null;$('liveCenterState').textContent='Étape 1 : référence capturée. Touche le centre du 10 sur l’image.';$('liveScaleState').textContent='Échelle des anneaux : sera estimée après le toucher du centre.';
-    $('startLiveDetection').disabled=false;$('liveCount').textContent='0';
+    liveTracks=[];liveConfirmed=[];liveCenter=null;pendingLiveCenter=null;$('centerConfirmPanel').style.display='none';$('liveCenterState').textContent='Étape 1 : référence capturée. Touche le centre du 10 sur l’image.';$('liveScaleState').textContent='Échelle des anneaux : sera estimée après le toucher du centre.';
+    $('startLiveDetection').disabled=true;$('liveCount').textContent='0';
     $('liveState').textContent='Référence capturée';
-    $('liveResult').textContent='Référence enregistrée. Touche maintenant le centre du 10 sur l’image pour terminer la calibration.';
+    $('liveResult').textContent='Étape 3 : touche une seule fois le centre du 10 sur l’image.';
     drawLive(im,[]);
   }
   function drawLive(frame,candidates){
@@ -464,6 +500,7 @@
     const ctx=c.getContext('2d');ctx.putImageData(frame,0,0);
     ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=2;ctx.font='bold 16px system-ui';
     candidates.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
+    if(pendingLiveCenter){ctx.strokeStyle='#ffd166';ctx.lineWidth=3;ctx.beginPath();ctx.arc(pendingLiveCenter.x,pendingLiveCenter.y,10,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(pendingLiveCenter.x-16,pendingLiveCenter.y);ctx.lineTo(pendingLiveCenter.x+16,pendingLiveCenter.y);ctx.moveTo(pendingLiveCenter.x,pendingLiveCenter.y-16);ctx.lineTo(pendingLiveCenter.x,pendingLiveCenter.y+16);ctx.stroke()}
     if(liveCenter){ctx.strokeStyle='#50dfb0';ctx.lineWidth=2;ctx.beginPath();ctx.arc(liveCenter.x,liveCenter.y,7,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(liveCenter.x-12,liveCenter.y);ctx.lineTo(liveCenter.x+12,liveCenter.y);ctx.moveTo(liveCenter.x,liveCenter.y-12);ctx.lineTo(liveCenter.x,liveCenter.y+12);ctx.stroke()}
   }
   function analyzeLiveFrame(){
@@ -472,7 +509,7 @@
     liveBusy=true;
     try{
       const {w,h,data:ref}=liveReference;
-      liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
+      liveCanvasWork.width=w;liveCanvasWork.height=h;drawCroppedVideo(liveCtxWork,v,w,h);
       const frame=liveCtxWork.getImageData(0,0,w,h),cur=frame.data,n=w*h;
       const rg=new Uint8Array(n),cg=new Uint8Array(n),mask=new Uint8Array(n),seen=new Uint8Array(n);
       for(let k=0,i=0;k<n;k++,i+=4){
@@ -584,7 +621,7 @@
     finally{liveBusy=false}
   }
   function startLiveDetection(){
-    if(!stream||!liveReference)return;
+    if(!stream||!liveReference||!liveCenter)return;
     stopLiveDetection();$('startLiveDetection').disabled=true;$('stopLiveDetection').disabled=false;
     $('liveState').textContent='Démarrage';
     liveTimer=window.setInterval(analyzeLiveFrame,400);
@@ -592,24 +629,43 @@
   function stopLiveDetection(){
     if(liveTimer!==null){clearInterval(liveTimer);liveTimer=null}
     if($('stopLiveDetection'))$('stopLiveDetection').disabled=true;
-    if($('startLiveDetection'))$('startLiveDetection').disabled=!(stream&&liveReference);
+    if($('startLiveDetection'))$('startLiveDetection').disabled=!(stream&&liveReference&&liveCenter);
     if($('liveState')&&liveReference)$('liveState').textContent='En pause';
   }
   $('liveCanvas').addEventListener('click',e=>{
+    if(!liveReference)return;
     const c=$('liveCanvas'),r=c.getBoundingClientRect();
-    liveCenter={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};
-    $('liveCenterState').textContent='Centre du 10 enregistré ✓';
+    pendingLiveCenter={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};
+    $('centerConfirmPanel').style.display='block';
+    $('liveCenterState').textContent='Point sélectionné : vérifie le repère vert avant de confirmer.';
+    drawLive(liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h),liveTracks.filter(t=>t.missed<3));
+  });
+  $('confirmCenter').addEventListener('click',()=>{
+    if(!pendingLiveCenter)return;
+    liveCenter={x:pendingLiveCenter.x,y:pendingLiveCenter.y};
+    pendingLiveCenter=null;
+    $('centerConfirmPanel').style.display='none';
+    impactBeep();
+    $('liveCenterState').textContent='✓ Centre du 10 confirmé et calibré.';
     const estimate=estimateLiveRings(liveCenter.x,liveCenter.y);
     if(estimate){
       $('liveTenRadius').value=estimate.r10.toFixed(1);
       $('liveRingStep').value=estimate.step.toFixed(1);
-      $('liveScaleState').textContent='Anneaux repérés automatiquement : '+estimate.rings+'. Échelle estimée ✓ (à vérifier visuellement).';
-      $('liveResult').textContent='Calibration terminée. Tu peux démarrer la surveillance.';
+      $('liveScaleState').textContent='Anneaux repérés automatiquement : '+estimate.rings+' · échelle estimée (à vérifier).';
     }else{
-      $('liveScaleState').textContent='Anneaux difficiles à mesurer automatiquement. Les réglages avancés sont disponibles.';
-      $('liveResult').textContent='Centre enregistré, mais l’échelle des anneaux n’a pas pu être mesurée. Vérifie les réglages avancés avant de lancer la surveillance.';
+      $('liveScaleState').textContent='Recherche automatique des anneaux non concluante. Le centre est calibré ; vérifie les réglages avancés si les scores semblent incohérents.';
     }
-    if(liveReference){const frame=liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h);drawLive(frame,liveTracks.filter(t=>t.missed<3))}
+    $('startLiveDetection').disabled=false;
+    $('liveResult').textContent='✓ Centre confirmé. Étape 4 : démarre la surveillance.';
+    const frame=liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h);
+    drawLive(frame,liveTracks.filter(t=>t.missed<3));
+  });
+  $('cancelCenter').addEventListener('click',()=>{
+    pendingLiveCenter=null;
+    $('centerConfirmPanel').style.display='none';
+    $('liveCenterState').textContent='Sélection annulée. Touche à nouveau le centre du 10.';
+    const frame=liveCtxWork.getImageData(0,0,liveReference.w,liveReference.h);
+    drawLive(frame,liveTracks.filter(t=>t.missed<3));
   });
   $('liveSensitivity').addEventListener('input',()=>{$('liveSensitivityValue').textContent=$('liveSensitivity').value});
   $('captureLiveReference').addEventListener('click',captureLiveReference);
