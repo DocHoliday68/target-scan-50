@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.4</title>
+  <title>TARGET SCAN 50 – V0.5.5</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.4</h1>
+  <h1>TARGET SCAN 50 – V0.5.5</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -93,8 +93,12 @@
     </div>
 
     <div class="card" id="liveDetection">
-      <h2>Détection vidéo en temps réel — prototype</h2>
-      <p class="hint">Capture une référence depuis le flux caméra lorsque la cible est stable. Le programme compare ensuite les images vidéo à cette référence et affiche des zones candidates. Conserve le cadrage, la mise au point et l’éclairage aussi constants que possible.</p>
+      <h2>Détection vidéo — cible concentrique A4</h2>
+      <div class="notice" style="margin-bottom:10px">
+        <strong>Modèle actif : TARGET SCAN 50 — V3</strong><br>
+        Feuille A4 · diamètre extérieur 180 mm · 9 anneaux concentriques · barème expérimental : 10 au centre, puis 9 à 2, 0 hors cible.
+      </div>
+      <p class="hint">La cible V3 sert désormais de modèle de référence pour le calcul : le score est déterminé par la distance au centre et la largeur d’un anneau. Capture une référence vierge avec la longue-vue, sans déplacer le cadrage ensuite. Le centre et l’échelle en pixels doivent encore être calibrés sur l’image réelle.</p>
       <div class="row">
         <button id="captureLiveReference" disabled>1. Capturer la référence</button>
         <button id="startLiveDetection" disabled>2. Surveiller les changements</button>
@@ -109,15 +113,16 @@
       </div>
       <p id="liveResult" class="result" aria-live="polite">Active la caméra, stabilise la cible, puis capture une référence.</p>
       <div class="card" style="background:var(--panel2);margin-top:12px">
-        <h2>Calibration du score en direct</h2>
-        <p class="hint">Après capture de la référence, touche le centre du 10 sur l'image vidéo ci-dessus. Renseigne ensuite le rayon du 10 et l'écart entre anneaux en pixels. Cette estimation doit être vérifiée sur ta cible réelle.</p>
+        <h2>Calibration — cible concentrique V3</h2>
+        <p class="hint">Après capture de la référence, touche le centre de la cible sur l'image vidéo. Mesure ensuite sur l'image le rayon de la zone centrale et l'écart entre deux anneaux pour renseigner les valeurs en pixels. Les dimensions imprimées (180 mm de diamètre) identifient le modèle, mais ne suffisent pas à connaître l'échelle de l'image caméra.</p>
         <p id="liveCenterState" class="hint">Centre non défini : touche le centre du 10 sur l'image analysée.</p>
         <div class="calibration">
           <div><label for="liveTenRadius">Rayon du 10 (pixels)</label><input id="liveTenRadius" type="number" min="1" step="0.5" value="12"></div>
           <div><label for="liveRingStep">Écart par anneau (pixels)</label><input id="liveRingStep" type="number" min="1" step="0.5" value="10"></div>
         </div>
-        <p class="hint">La voix annonce un score estimé uniquement après confirmation temporelle d'une nouvelle zone. Une détection visuelle peut rester erronée.</p>
+        <p class="hint">Barème discret appliqué : 10 dans la zone centrale, puis 9, 8, 7, 6, 5, 4, 3 et 2 dans les anneaux successifs ; 0 au-delà du dernier anneau. La voix annonce le score après confirmation temporelle. Vérifie visuellement chaque impact.</p>
       </div>
+      <p class="hint">À propos des QR codes : les repères T50A à T50D de la feuille identifient visuellement ses quatre coins, mais cette version ne les décode pas encore automatiquement. Comme ils sont dans les coins de la feuille, ils peuvent aussi être hors champ lorsque la longue-vue zoome sur le centre.</p>
       <p class="notice">Prototype expérimental : une zone doit persister sur plusieurs images avant d'être annoncée. Les mouvements, vibrations, changements de lumière ou de mise au point peuvent encore créer des faux positifs. Le score est une estimation géométrique dépendant de la calibration manuelle, pas un résultat officiel.</p>
     </div>
 
@@ -210,7 +215,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.4 · Filtrage des caractères imprimés · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.5 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -380,7 +385,7 @@
           const r10=Number($('liveTenRadius').value),step=Number($('liveRingStep').value);
           if(r10>0&&step>0){
             const d=Math.hypot(t.x-liveCenter.x,t.y-liveCenter.y);
-            const score=Number(Math.max(0,Math.min(10.9,10.9-Math.max(0,(d-r10)/step))).toFixed(1));
+            const score=Math.max(0, Math.min(10, 10 - Math.max(0, Math.floor(d / step))));
             const label=fmt(score);
             if(current){current.shots.push({score,source:'détection vidéo expérimentale'});update()}
             say('Nouvel impact détecté. Score estimé : '+label+' points.');
