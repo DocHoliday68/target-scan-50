@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.5.1</title>
+  <title>TARGET SCAN 50 – V0.5.2</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -54,6 +54,7 @@
 
     .analysis-grid{display:grid;grid-template-columns:1fr;gap:10px}
     .analysis-grid canvas{width:100%;height:auto;background:#080d12;border-radius:10px;border:1px solid var(--line)}
+    #liveCanvas{width:100%;height:auto;max-height:55vh;object-fit:contain}
     .filebox{background:var(--panel2);padding:10px;border-radius:10px;flex:1;min-width:220px}
     .filebox input{padding:8px;font-size:13px}
     .result{font-size:15px;line-height:1.5;color:#eaf4f8}
@@ -68,7 +69,7 @@
 </head>
 <body>
 <header>
-  <h1>TARGET SCAN 50 – V0.5.1</h1>
+  <h1>TARGET SCAN 50 – V0.5.2</h1>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -91,6 +92,24 @@
       <p class="hint">Sur iPhone, l'accès caméra nécessite Safari et une adresse sécurisée HTTPS (ou localhost). Autorise Safari à utiliser la caméra.</p>
     </div>
 
+    <div class="card" id="liveDetection">
+      <h2>Détection vidéo en temps réel — prototype</h2>
+      <p class="hint">Capture une référence depuis le flux caméra lorsque la cible est stable. Le programme compare ensuite les images vidéo à cette référence et affiche des zones candidates. Conserve le cadrage, la mise au point et l’éclairage aussi constants que possible.</p>
+      <div class="row">
+        <button id="captureLiveReference" disabled>1. Capturer la référence</button>
+        <button id="startLiveDetection" disabled>2. Surveiller les changements</button>
+        <button id="stopLiveDetection" class="secondary" disabled>Arrêter</button>
+      </div>
+      <div class="analysis-grid" style="margin-top:12px">
+        <div><p class="hint">Image vidéo analysée</p><canvas id="liveCanvas"></canvas></div>
+      </div>
+      <div class="stats" style="margin-top:10px">
+        <div class="stat"><small>État</small><strong id="liveState" style="font-size:16px">En attente</strong></div>
+        <div class="stat"><small>Zones candidates</small><strong id="liveCount">0</strong></div>
+      </div>
+      <p id="liveResult" class="result" aria-live="polite">Active la caméra, stabilise la cible, puis capture une référence.</p>
+      <p class="notice">Prototype expérimental : une différence vidéo n’est pas nécessairement un impact. Les mouvements, vibrations, changements de lumière ou de mise au point peuvent créer des faux positifs. Aucun score n’est calculé automatiquement par ce module.</p>
+    </div>
 
     <div class="card" id="photoAnalysis">
       <h2>Analyse photo — comparaison de deux images</h2>
@@ -180,7 +199,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.5.1 · Filtrage des caractères imprimés · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.5.2 · Filtrage des caractères imprimés · Score expérimental</footer>
 
 <script>
 (() => {
@@ -223,10 +242,11 @@
     try{
       if(!navigator.mediaDevices?.getUserMedia) throw new Error('Caméra indisponible. Ouvre cette page dans Safari avec une adresse HTTPS.');
       stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-      $('video').srcObject=stream;$('cameraState').textContent='Caméra active';$('startCamera').disabled=true;$('stopCamera').disabled=false;
+      $('video').srcObject=stream;await $('video').play();$('cameraState').textContent='Caméra active';$('startCamera').disabled=true;$('stopCamera').disabled=false;
+      $('captureLiveReference').disabled=false;$('liveState').textContent='Caméra active';$('liveResult').textContent='Stabilise la cible puis capture la référence.';
     }catch(e){alert('Impossible d’activer la caméra : '+e.message)}
   });
-  function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('video').srcObject=null;$('cameraState').textContent='Caméra arrêtée';$('startCamera').disabled=false;$('stopCamera').disabled=true}
+  function stopCamera(){stopLiveDetection();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('video').srcObject=null;$('cameraState').textContent='Caméra arrêtée';$('startCamera').disabled=false;$('stopCamera').disabled=true;$('captureLiveReference').disabled=true;$('startLiveDetection').disabled=true;$('liveState').textContent='Caméra arrêtée'}
   $('stopCamera').addEventListener('click',stopCamera);
   $('newSession').addEventListener('click',()=>{
     if(current&&!confirm('Une séance est déjà en cours. L’abandonner et en démarrer une nouvelle ?'))return;
@@ -244,6 +264,94 @@
     current.shots.push({score:Number(score.toFixed(1))});$('manualScore').value='';update();
     const n=current.shots.length; say(`Coup numéro ${n} : ${fmt(score)} points. Total : ${fmt(current.shots.reduce((a,b)=>a+b.score,0))} points.`);
   });
+
+  // Surveillance vidéo expérimentale : comparaison à une référence capturée.
+  let liveReference=null, liveTimer=null, liveBusy=false;
+  const liveCanvasWork=document.createElement('canvas');
+  const liveCtxWork=liveCanvasWork.getContext('2d',{willReadFrequently:true});
+  function captureLiveReference(){
+    const v=$('video');
+    if(!stream||v.readyState<2||!v.videoWidth){$('liveResult').textContent='Aucune image caméra exploitable pour le moment.';return}
+    const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);
+    liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
+    const im=liveCtxWork.getImageData(0,0,w,h);
+    liveReference={w,h,data:new Uint8ClampedArray(im.data)};
+    $('startLiveDetection').disabled=false;$('liveCount').textContent='0';
+    $('liveState').textContent='Référence capturée';
+    $('liveResult').textContent='Référence enregistrée ('+w+' × '+h+' px). Garde la longue-vue immobile puis lance la surveillance.';
+    drawLive(im,[]);
+  }
+  function drawLive(frame,candidates){
+    const c=$('liveCanvas');c.width=frame.width;c.height=frame.height;
+    const ctx=c.getContext('2d');ctx.putImageData(frame,0,0);
+    ctx.strokeStyle='#ff3b30';ctx.fillStyle='#ff3b30';ctx.lineWidth=2;ctx.font='bold 16px system-ui';
+    candidates.forEach((m,i)=>{ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.stroke();ctx.fillText(String(i+1),m.x+m.r+2,m.y-2)});
+  }
+  function analyzeLiveFrame(){
+    if(liveBusy||!liveReference||!stream)return;
+    const v=$('video');if(v.readyState<2||!v.videoWidth)return;
+    liveBusy=true;
+    try{
+      const {w,h,data:ref}=liveReference;
+      liveCanvasWork.width=w;liveCanvasWork.height=h;liveCtxWork.drawImage(v,0,0,w,h);
+      const frame=liveCtxWork.getImageData(0,0,w,h),cur=frame.data,n=w*h;
+      const rg=new Uint8Array(n),cg=new Uint8Array(n),mask=new Uint8Array(n),seen=new Uint8Array(n);
+      let sum=0,count=0;
+      for(let k=0,i=0;k<n;k++,i+=4){
+        rg[k]=Math.round(.299*ref[i]+.587*ref[i+1]+.114*ref[i+2]);
+        cg[k]=Math.round(.299*cur[i]+.587*cur[i+1]+.114*cur[i+2]);
+      }
+      // Compensation limitée des petites variations globales de luminosité.
+      for(let y=6;y<h-6;y+=12)for(let x=6;x<w-6;x+=12){const k=y*w+x;sum+=cg[k]-rg[k];count++}
+      const offset=Math.max(-25,Math.min(25,sum/Math.max(1,count)));
+      for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+        const k=y*w+x;
+        if(rg[k]+offset-cg[k]>42 && cg[k]<205)mask[k]=1;
+      }
+      const candidates=[];
+      for(let k=0;k<n;k++){
+        if(!mask[k]||seen[k])continue;
+        const stack=[k];seen[k]=1;let area=0,minX=w,minY=h,maxX=0,maxY=0;
+        while(stack.length){
+          const q=stack.pop(),x=q%w,y=(q/w)|0;area++;
+          minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+          for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+            const z=yy*w+xx;if(mask[z]&&!seen[z]){seen[z]=1;stack.push(z)}
+          }
+        }
+        const bw=maxX-minX+1,bh=maxY-minY+1,aspect=Math.max(bw,bh)/Math.max(1,Math.min(bw,bh)),fill=area/(bw*bh);
+        if(area>=10&&area<=450&&bw>=3&&bh>=3&&bw<=32&&bh<=32&&aspect<=1.8&&fill>=.3)
+          candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,r:Math.max(5,Math.max(bw,bh)*.7),area});
+      }
+      const merged=[];
+      candidates.sort((a,b)=>b.area-a.area).forEach(c=>{
+        const m=merged.find(q=>Math.hypot(q.x-c.x,q.y-c.y)<14);
+        if(!m)merged.push({...c});else{m.x=(m.x+c.x)/2;m.y=(m.y+c.y)/2;m.r=Math.max(m.r,c.r);m.area+=c.area}
+      });
+      drawLive(frame,merged);
+      $('liveCount').textContent=String(merged.length);
+      $('liveState').textContent='Surveillance active';
+      $('liveResult').textContent=merged.length
+        ? merged.length+' zone(s) candidate(s). Vérifie visuellement : mouvement et lumière peuvent créer des faux positifs.'
+        : 'Aucune zone candidate à cet instant. Surveillance en cours.';
+    }catch(err){$('liveResult').textContent='Erreur d’analyse vidéo : '+err.message}
+    finally{liveBusy=false}
+  }
+  function startLiveDetection(){
+    if(!stream||!liveReference)return;
+    stopLiveDetection();$('startLiveDetection').disabled=true;$('stopLiveDetection').disabled=false;
+    $('liveState').textContent='Démarrage';
+    liveTimer=window.setInterval(analyzeLiveFrame,400);
+  }
+  function stopLiveDetection(){
+    if(liveTimer!==null){clearInterval(liveTimer);liveTimer=null}
+    if($('stopLiveDetection'))$('stopLiveDetection').disabled=true;
+    if($('startLiveDetection'))$('startLiveDetection').disabled=!(stream&&liveReference);
+    if($('liveState')&&liveReference)$('liveState').textContent='En pause';
+  }
+  $('captureLiveReference').addEventListener('click',captureLiveReference);
+  $('startLiveDetection').addEventListener('click',startLiveDetection);
+  $('stopLiveDetection').addEventListener('click',stopLiveDetection);
 
   // Analyse expérimentale v0.4 : alignement par contours, correction de luminosité,
   // puis recherche de petites zones nouvellement assombries.
