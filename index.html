@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.6.4</title>
+  <title>TARGET SCAN 50 – V0.6.5</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50 – V0.6.4</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:#50dfb0;color:#10202a;font-weight:900;font-size:13px;letter-spacing:.3px">VERSION 0.6.4</span><p id="updateStatus" role="status" aria-live="polite" style="flex-basis:100%;margin:4px 0 0;color:var(--muted);font-size:12px">Vérification des mises à jour…</p><p id="runtimeDiagnostic" role="alert" style="display:none;flex-basis:100%;margin:2px 0 0;padding:8px 10px;border-radius:8px;background:#4a2528;color:#fff;font-size:12px"></p></div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50 – V0.6.5</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:#50dfb0;color:#10202a;font-weight:900;font-size:13px;letter-spacing:.3px">VERSION 0.6.5</span><p id="updateStatus" role="status" aria-live="polite" style="flex-basis:100%;margin:4px 0 0;color:var(--muted);font-size:12px">Vérification des mises à jour…</p><p id="runtimeDiagnostic" role="alert" style="display:none;flex-basis:100%;margin:2px 0 0;padding:8px 10px;border-radius:8px;background:#4a2528;color:#fff;font-size:12px"></p></div>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -234,7 +234,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.6.4 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.6.5 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (function(){
@@ -267,6 +267,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
+  let cameraZoom=1, cameraPanX=0, cameraPanY=0;
   let stream = null, current = null, sessions = loadSessions();
   function loadSessions(){ try{return JSON.parse(localStorage.getItem('ts50_sessions')||'[]')}catch(e){return []} }
   function persist(){ localStorage.setItem('ts50_sessions',JSON.stringify(sessions)); renderHistory(); }
@@ -488,7 +489,6 @@
   // Surveillance vidéo expérimentale : comparaison à une référence capturée.
   let liveReference=null, liveTimer=null, liveBusy=false;
   let liveCenter=null, pendingLiveCenter=null, liveTracks=[], liveConfirmed=[], liveNextShot=1;
-  let cameraZoom=1, cameraPanX=0, cameraPanY=0;
   function updateCameraView(){
     const v=$('video'),z=cameraZoom;
     v.style.transform='translate('+cameraPanX+'%,'+cameraPanY+'%) scale('+z+')';
@@ -949,7 +949,7 @@
         } else if (registration.installing) {
           updateStatus('Vérification d’une mise à jour…');
         } else {
-          updateStatus('Application à jour · V0.6.4');
+          updateStatus('Application à jour · V0.6.5');
         }
         registration.addEventListener('updatefound', () => {
           const worker = registration.installing;
