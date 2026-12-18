@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.6.2</title>
+  <title>TARGET SCAN 50 – V0.6.3</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50 – V0.6.2</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:#50dfb0;color:#10202a;font-weight:900;font-size:13px;letter-spacing:.3px">VERSION 0.6.2</span></div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50 – V0.6.3</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:#50dfb0;color:#10202a;font-weight:900;font-size:13px;letter-spacing:.3px">VERSION 0.6.3</span><p id="updateStatus" role="status" aria-live="polite" style="flex-basis:100%;margin:4px 0 0;color:var(--muted);font-size:12px">Vérification des mises à jour…</p></div>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -234,7 +234,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.6.2 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.6.3 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -897,7 +897,56 @@
     document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));
     document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===b.dataset.tab));
   }));
-  if('serviceWorker' in navigator && location.protocol.startsWith('http')) window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{}));
+
+  // Mise à jour PWA : vérifie périodiquement le Service Worker et signale les nouvelles versions.
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const updateStatus = (message) => {
+      const el = document.getElementById('updateStatus');
+      if (el) el.textContent = message;
+    };
+    let refreshingAfterUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshingAfterUpdate) return;
+      refreshingAfterUpdate = true;
+      updateStatus('Mise à jour installée. Actualisation…');
+      window.location.reload();
+    });
+    window.addEventListener('load', async () => {
+      try {
+        const registration = await navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' });
+        await registration.update();
+        if (registration.waiting) {
+          updateStatus('Nouvelle version prête. Actualisation en cours…');
+          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } else if (registration.installing) {
+          updateStatus('Vérification d’une mise à jour…');
+        } else {
+          updateStatus('Application à jour · V0.6.3');
+        }
+        registration.addEventListener('updatefound', () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          updateStatus('Téléchargement de la mise à jour…');
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              updateStatus('Nouvelle version prête. Activation…');
+            }
+          });
+        });
+        // Les navigateurs mobiles peuvent suspendre les PWA : on revérifie au retour.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') registration.update().catch(() => {});
+        });
+        setInterval(() => registration.update().catch(() => {}), 5 * 60 * 1000);
+      } catch (error) {
+        updateStatus('Mise à jour automatique indisponible : vérifie la connexion.');
+      }
+    });
+  } else {
+    const el = document.getElementById('updateStatus');
+    if (el) el.textContent = 'Mode navigateur local : mises à jour automatiques indisponibles.';
+  }
+
   renderHistory();update();
 })();
 </script>
