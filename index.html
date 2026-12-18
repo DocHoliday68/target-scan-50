@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Target Scan 50">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <title>TARGET SCAN 50 – V0.6.1</title>
+  <title>TARGET SCAN 50 – V0.6.2</title>
   <style>
     :root{--bg:#101923;--panel:#1b2936;--panel2:#223444;--mint:#50dfb0;--muted:#a9bac7;--line:#34495a;--red:#ff7d76}
     *{box-sizing:border-box}
@@ -69,7 +69,7 @@
 </head>
 <body>
 <header>
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:var(--accent);color:#07120f;font-weight:800;font-size:13px;letter-spacing:.3px">VERSION 0.6.1</span></div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">TARGET SCAN 50</h1><span id="appVersion" style="display:inline-block;padding:6px 10px;border-radius:999px;background:var(--accent);color:#07120f;font-weight:800;font-size:13px;letter-spacing:.3px">VERSION 0.6.2</span></div>
   <p class="subtitle">Carabine .22 LR · 50 mètres · cible C50</p>
 </header>
 <main>
@@ -97,10 +97,10 @@
         <p class="hint">Ajuste le zoom et le cadrage avant de capturer la référence. Garde exactement le même cadrage pendant la séance.</p>
       </div>
       <div class="row" style="margin-top:11px">
-        <button id="startCamera">1 · Activer la caméra</button>
-        <button id="stopCamera" class="secondary" disabled>Arrêter</button>
+        <button id="startCamera" type="button">1 · Activer la caméra</button>
+        <button id="stopCamera" class="secondary" type="button" disabled>Arrêter</button>
       </div>
-      <p class="hint">Sur iPhone, l'accès caméra nécessite Safari et une adresse sécurisée HTTPS (ou localhost). Autorise Safari à utiliser la caméra.</p>
+      <p id="cameraHelp" class="hint" aria-live="polite">Sur iPhone, Chrome doit utiliser une adresse HTTPS. Au premier lancement, autorise l’accès à la caméra dans la fenêtre qui apparaît.</p>
     </div>
 
     <div class="card" id="liveDetection">
@@ -234,7 +234,7 @@
     </div>
   </section>
 </main>
-<footer>Prototype personnel · Version 0.6.1 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
+<footer>Prototype personnel · Version 0.6.2 · Modèle cible concentrique A4 V3 · Score expérimental</footer>
 
 <script>
 (() => {
@@ -385,15 +385,60 @@
     cameraZoom=1;cameraPanX=0;cameraPanY=0;updateCameraView();
   });
   updateCameraView();
+  function cameraErrorMessage(error){
+    const name=error&&error.name||'';
+    if(!window.isSecureContext)return 'Cette adresse n’est pas sécurisée. Ouvre TARGET SCAN 50 avec son adresse https://github.io/…';
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return 'Ce navigateur ne donne pas accès à la caméra sur cette adresse. Vérifie que le site est ouvert en HTTPS dans Chrome.';
+    if(name==='NotAllowedError'||name==='PermissionDeniedError')return 'Autorisation refusée. Dans les réglages de l’iPhone, ouvre Chrome puis autorise l’accès à la caméra. Recharge ensuite la page.';
+    if(name==='NotFoundError'||name==='DevicesNotFoundError')return 'Aucune caméra disponible n’a été trouvée sur cet appareil.';
+    if(name==='NotReadableError'||name==='TrackStartError')return 'La caméra est déjà utilisée par une autre application. Ferme les autres applications utilisant la caméra puis réessaie.';
+    if(name==='OverconstrainedError')return 'Le réglage demandé n’est pas compatible avec cette caméra. Réessaie sans contrainte de caméra arrière.';
+    return 'La caméra n’a pas pu démarrer ('+(name||'erreur')+'). '+(error&&error.message?error.message:'Vérifie les autorisations de Chrome.');
+  }
   $('startCamera').addEventListener('click',async()=>{
+    const button=$('startCamera');
+    button.disabled=true;button.textContent='Ouverture de la caméra…';
+    $('cameraState').textContent='Autorisation en attente';
+    $('cameraHelp').textContent='Chrome demande l’accès à la caméra. Choisis « Autoriser » si la fenêtre apparaît.';
+    $('liveResult').textContent='Connexion à la caméra en cours…';
     try{
-      if(!navigator.mediaDevices?.getUserMedia) throw new Error('Caméra indisponible. Ouvre cette page dans Safari avec une adresse HTTPS.');
-      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-      $('video').srcObject=stream;await $('video').play();$('cameraState').textContent='Caméra active';$('startCamera').disabled=true;$('stopCamera').disabled=false;
-      $('captureLiveReference').disabled=false;$('liveState').textContent='Caméra active';$('liveResult').textContent='Étape 2 : vise une cible vierge, stabilise l’image puis capture la référence.';
-    }catch(e){alert('Impossible d’activer la caméra : '+e.message)}
+      if(!window.isSecureContext)throw new Error('SECURE_CONTEXT_REQUIRED');
+      if(!navigator.mediaDevices?.getUserMedia)throw new Error('GET_USER_MEDIA_UNAVAILABLE');
+      let obtained;
+      try{
+        obtained=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      }catch(firstError){
+        // Certains appareils refusent la contrainte facingMode : retenter avec la caméra par défaut.
+        if(firstError.name==='OverconstrainedError'||firstError.name==='NotFoundError'){
+          obtained=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+        }else throw firstError;
+      }
+      stream=obtained;
+      const video=$('video');video.srcObject=stream;
+      await video.play();
+      const track=stream.getVideoTracks()[0];
+      if(track)track.addEventListener('ended',()=>{
+        $('cameraState').textContent='Caméra interrompue';
+        $('cameraHelp').textContent='Le flux caméra s’est arrêté. Appuie sur « Activer la caméra » pour réessayer.';
+        button.disabled=false;button.textContent='1 · Réactiver la caméra';
+        $('captureLiveReference').disabled=true;$('startLiveDetection').disabled=true;
+      });
+      button.disabled=true;button.textContent='Caméra activée ✓';
+      $('cameraState').textContent='Caméra active';
+      $('cameraHelp').textContent='Caméra connectée. Ajuste le zoom et le cadrage, puis capture la cible vierge.';
+      $('stopCamera').disabled=false;$('captureLiveReference').disabled=false;
+      $('liveState').textContent='Caméra active';
+      $('liveResult').textContent='Étape 2 : vise une cible vierge, stabilise l’image puis capture la référence.';
+    }catch(e){
+      if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+      button.disabled=false;button.textContent='1 · Réessayer d’activer la caméra';
+      const message=e.message==='SECURE_CONTEXT_REQUIRED'||e.message==='GET_USER_MEDIA_UNAVAILABLE'?cameraErrorMessage({name:e.message}):cameraErrorMessage(e);
+      $('cameraState').textContent='Caméra indisponible';
+      $('cameraHelp').textContent=message;
+      $('liveResult').textContent=message;
+    }
   });
-  function stopCamera(){stopLiveDetection();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('video').srcObject=null;$('cameraState').textContent='Caméra arrêtée';$('startCamera').disabled=false;$('stopCamera').disabled=true;$('captureLiveReference').disabled=true;$('startLiveDetection').disabled=true;$('liveState').textContent='Caméra arrêtée'}
+  function stopCamera(){stopLiveDetection();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('video').srcObject=null;$('cameraState').textContent='Caméra arrêtée';$('cameraHelp').textContent='Caméra arrêtée. Appuie sur le bouton pour la réactiver.';$('startCamera').disabled=false;$('startCamera').textContent='1 · Activer la caméra';$('stopCamera').disabled=true;$('captureLiveReference').disabled=true;$('startLiveDetection').disabled=true;$('liveState').textContent='Caméra arrêtée'}
   $('stopCamera').addEventListener('click',stopCamera);
   $('newSession').addEventListener('click',()=>{
     if(current&&!confirm('Une séance est déjà en cours. L’abandonner et en démarrer une nouvelle ?'))return;
